@@ -10,6 +10,7 @@ import {
   MAX_FULLY_EXPANDED_GROUP,
   MIN_GROUPS_FOR_BASECODE_FREQ,
 } from './config.js';
+import { cleanCppTokens } from './tokenize/cleanCpp.js';
 import { tokenizeCpp } from './tokenize/cpp.js';
 import { tokenizePython } from './tokenize/python.js';
 import { internNorm } from './tokenize/normalize.js';
@@ -34,8 +35,9 @@ export interface FingerprintParams {
   w?: number;
 }
 
+/** The token stream that gets hashed: C++ has its no-effect tokens removed first, see cleanCpp.ts. */
 function tokenize(source: string, language: Language): Token[] {
-  return language === 'cpp' ? tokenizeCpp(source) : tokenizePython(source);
+  return language === 'cpp' ? cleanCppTokens(tokenizeCpp(source), source) : tokenizePython(source);
 }
 
 function tokenIdsOf(tokens: readonly Token[]): number[] {
@@ -59,6 +61,16 @@ export interface AnalyzeCorpusOptions {
   corpusCap?: number;
   /** Fingerprints subtracted outright, per ARCHITECTURE.md's base-code filter spec. */
   starterCode?: { language: Language; source: string }[];
+}
+
+/**
+ * Starter code is fingerprinted both raw and cleaned: a variable it declares
+ * for students to use is unused in the starter itself, so clean-up would
+ * remove tokens that the submissions (which do use it) keep.
+ */
+function starterFingerprints(source: string, language: Language, k: number, w: number): Fingerprint[][] {
+  const raw = language === 'cpp' ? tokenizeCpp(source) : tokenizePython(source);
+  return [winnow(computeKGramHashes(tokenIdsOf(raw), k), w), fingerprint(source, language, { k, w })];
 }
 
 /** Members to pair with other groups: all of a small group, only the representative of a large one. */
@@ -96,7 +108,7 @@ export function analyzeCorpus(submissions: SubmissionInput[], opts: AnalyzeCorpu
     groups.length < MIN_GROUPS_FOR_BASECODE_FREQ ? Infinity : (opts.basecodeMaxFreq ?? DEFAULT_BASECODE_MAX_FREQ);
   const corpusCap =
     opts.corpusCap ?? Math.max(DEFAULT_CORPUS_CAP, Math.ceil(DEFAULT_CORPUS_CAP_FRACTION * groups.length));
-  const starterCodeFingerprints = opts.starterCode?.map((sc) => fingerprint(sc.source, sc.language, { k, w }));
+  const starterCodeFingerprints = opts.starterCode?.flatMap((sc) => starterFingerprints(sc.source, sc.language, k, w));
 
   const pairs: PairScore[] = [];
   const emit = (

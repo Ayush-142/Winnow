@@ -14,6 +14,7 @@ export type {
 } from './types.js';
 export type { Tokenizer } from './tokenize/Tokenizer.js';
 export { tokenizeCpp } from './tokenize/cpp.js';
+export { cleanCppTokens } from './tokenize/cleanCpp.js';
 export { tokenizePython } from './tokenize/python.js';
 export {
   DEFAULT_K,

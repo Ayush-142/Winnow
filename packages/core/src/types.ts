@@ -33,7 +33,8 @@ export interface Hash64 {
 export interface Fingerprint {
   hash: Hash64;
   /**
-   * 0-based index into the Token[] stream the k-gram starts at. For byte
+   * 0-based index into the Token[] stream the k-gram starts at (for C++, the
+   * stream after cleanCppTokens(), not the raw tokenizer output). For byte
    * offsets, look up tokens[position].startByte / tokens[position + k -
    * 1].endByte - not duplicated here.
    */
