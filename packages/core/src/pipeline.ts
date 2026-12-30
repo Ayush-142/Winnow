@@ -59,6 +59,9 @@ export interface AnalyzeCorpusOptions {
   flagThreshold?: number;
   /** Fixed cap, replacing the size-relative default - see config.ts's DEFAULT_CORPUS_CAP comment. */
   corpusCap?: number;
+  /** The two parts of the size-relative default cap; ignored when corpusCap is set. */
+  corpusCapMin?: number;
+  corpusCapFraction?: number;
   /** Fingerprints subtracted outright, per ARCHITECTURE.md's base-code filter spec. */
   starterCode?: { language: Language; source: string }[];
 }
@@ -107,7 +110,11 @@ export function analyzeCorpus(submissions: SubmissionInput[], opts: AnalyzeCorpu
   const basecodeMaxFreq =
     groups.length < MIN_GROUPS_FOR_BASECODE_FREQ ? Infinity : (opts.basecodeMaxFreq ?? DEFAULT_BASECODE_MAX_FREQ);
   const corpusCap =
-    opts.corpusCap ?? Math.max(DEFAULT_CORPUS_CAP, Math.ceil(DEFAULT_CORPUS_CAP_FRACTION * groups.length));
+    opts.corpusCap ??
+    Math.max(
+      opts.corpusCapMin ?? DEFAULT_CORPUS_CAP,
+      Math.ceil((opts.corpusCapFraction ?? DEFAULT_CORPUS_CAP_FRACTION) * groups.length),
+    );
   const starterCodeFingerprints = opts.starterCode?.flatMap((sc) => starterFingerprints(sc.source, sc.language, k, w));
 
   const pairs: PairScore[] = [];

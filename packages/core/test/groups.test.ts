@@ -97,6 +97,12 @@ describe('copies across groups', () => {
     expect(amongCopies(result)).toEqual([]); // no hash held by two groups survives a cap of 1
   });
 
+  it('the size-relative cap can be set through its two parts', () => {
+    const near = variantCopies(12);
+    expect(analyzeCorpus(near, { basecodeMaxFreq: 1 }).pairs).toHaveLength((12 * 11) / 2);
+    expect(analyzeCorpus(near, { basecodeMaxFreq: 1, corpusCapMin: 1, corpusCapFraction: 0 }).pairs).toEqual([]);
+  });
+
   it('uses only the representative of a group over 100 in cross-group pairs, but every member of a smaller one', () => {
     const [variant] = variantCopies(1);
     const near = cpp('near', variant!.source);

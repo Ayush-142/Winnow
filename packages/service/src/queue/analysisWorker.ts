@@ -168,7 +168,7 @@ export async function processAnalyzeJob(job: Job<AnalyzeJobData>): Promise<void>
     let partitionsDone = 0;
 
     for (const partition of partitions.values()) {
-      const { problemRef } = partition[0]!;
+      const { problemRef, language } = partition[0]!;
       const submissionInputs: SubmissionInput[] = partition.map((s) => ({
         id: s._id.toString(),
         language: s.language as Language,
@@ -180,7 +180,13 @@ export async function processAnalyzeJob(job: Job<AnalyzeJobData>): Promise<void>
         w: analysis.params.w,
         basecodeMaxFreq: analysis.params.basecodeMaxFreq,
         flagThreshold: analysis.params.flagThreshold,
-        // minSharedFingerprints/corpusCap deliberately omitted - core's own exported defaults apply.
+        // Undefined on analyses from before these were stored; core's defaults apply then.
+        minSharedFingerprints: analysis.params.minSharedFingerprints ?? undefined,
+        corpusCapMin: analysis.params.corpusCapMin ?? undefined,
+        corpusCapFraction: analysis.params.corpusCapFraction ?? undefined,
+        starterCode: analysis.starterCode
+          ?.filter((s) => s.problemRef === problemRef && s.language === language)
+          .map((s) => ({ language: s.language as Language, source: s.source })),
       });
 
       for (const p of result.pairs) {

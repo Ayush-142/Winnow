@@ -1,14 +1,18 @@
 /** How the worker splits an analysis into independent analyzeCorpus() calls, and what it passes to each. */
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import request from 'supertest';
 import type { Job } from 'bullmq';
 import type { Types } from 'mongoose';
 import { randomStatement, seededRandom } from '../../../core/test/synthetic.js';
-import { startTestHarness, clearDatabase, type TestHarness } from './testHarness.js';
+import { startTestHarness, clearDatabase, waitForAnalysisStatus, type TestHarness } from './testHarness.js';
 import { Analysis } from '../../src/models/Analysis.js';
 import { SubmissionSnapshot } from '../../src/models/SubmissionSnapshot.js';
 import { Pair } from '../../src/models/Pair.js';
 import { processAnalyzeJob } from '../../src/queue/analysisWorker.js';
 import type { AnalyzeJobData } from '../../src/queue/queues.js';
+
+const { fetchContestSubmissions } = vi.hoisted(() => ({ fetchContestSubmissions: vi.fn() }));
+vi.mock('../../src/integrations/codearena.js', () => ({ fetchContestSubmissions }));
 
 interface Submission {
   language: 'cpp' | 'python';
@@ -85,5 +89,79 @@ describe('worker partitioning', () => {
 
     expect((await Analysis.findById(id))!.status).toBe('completed');
     expect(await Pair.countDocuments({ analysisId: id, flagged: true })).toBe(0);
+  });
+
+  const post = (body: object) =>
+    request(harness.app).post('/api/v1/analyses').set('X-Api-Key', 'test-api-key').send(body);
+
+  // Too few submissions for frequency filtering, so only starter code can explain the shared helper.
+  const wireSubmissions = (problemRef: string) =>
+    cppWithBoilerplate(3).map((s, i) => ({
+      ...s,
+      problemRef,
+      externalId: `${problemRef}-${i}`,
+      userRef: `${problemRef}-user${i}`,
+    }));
+
+  it.each(['direct', 'pull'])('%s mode subtracts starterCode, only for its own problem and language', async (mode) => {
+    const submissions = [...wireSubmissions('with'), ...wireSubmissions('without')];
+    const starterCode = [
+      { problemRef: 'with', language: 'cpp', source: BOILERPLATE },
+      { problemRef: 'without', language: 'python', source: 'pass' },
+    ];
+    fetchContestSubmissions.mockResolvedValue(submissions);
+
+    const res = await post(
+      mode === 'direct'
+        ? { submissions, starterCode }
+        : { source: 'codearena', contestId: 'c1', problemIds: ['with', 'without'], starterCode },
+    ).expect(202);
+    const id = (res.body as { analysisId: string }).analysisId;
+    const analysis = await waitForAnalysisStatus(id, ['completed', 'failed']);
+
+    expect(analysis.status).toBe('completed');
+    expect(analysis.toObject().starterCode).toEqual(starterCode);
+    expect(await Pair.countDocuments({ analysisId: id, problemRef: 'with', flagged: true })).toBe(0);
+    expect(await Pair.countDocuments({ analysisId: id, problemRef: 'without', flagged: true })).toBe(3);
+
+    const detail = await request(harness.app).get(`/api/v1/analyses/${id}`).set('X-Api-Key', 'test-api-key').expect(200);
+    expect(detail.body).not.toHaveProperty('starterCode');
+  });
+
+  it.each([
+    ['one source over the per-file limit', [{ problemRef: 'p', language: 'cpp', source: 'x'.repeat(256 * 1024 + 1) }]],
+    [
+      'sources over the total limit',
+      Array.from({ length: 5 }, (_, i) => ({ problemRef: `p${i}`, language: 'cpp', source: 'x'.repeat(250 * 1024) })),
+    ],
+    ['an unknown language', [{ problemRef: 'p', language: 'rust', source: 'x' }]],
+    ['a missing problemRef', [{ language: 'cpp', source: 'x' }]],
+  ])('rejects starterCode with %s in both modes', async (_, starterCode) => {
+    await post({ submissions: wireSubmissions('p'), starterCode }).expect(422);
+    await post({ source: 'codearena', contestId: 'c1', problemIds: ['p'], starterCode }).expect(422);
+    expect(await Analysis.countDocuments()).toBe(0);
+  });
+
+  it('freezes the effective matching settings on the analysis, and runs with the stored values', async () => {
+    const res = await post({ submissions: wireSubmissions('p') }).expect(202);
+    const id = (res.body as { analysisId: string }).analysisId;
+    expect((await waitForAnalysisStatus(id, ['completed'])).toObject().params).toEqual({
+      ...PARAMS,
+      minSharedFingerprints: 5,
+      corpusCapMin: 100,
+      corpusCapFraction: 0.2,
+    });
+
+    const strict = await createAnalysis(cppWithBoilerplate(3), { params: { ...PARAMS, minSharedFingerprints: 10_000 } });
+    await run(strict);
+    expect(await Pair.countDocuments({ analysisId: strict })).toBe(0);
+  });
+
+  it('still processes and serves an analysis stored before these settings existed', async () => {
+    const id = await createAnalysis(cppWithBoilerplate(3)); // PARAMS has only the original four
+    await run(id);
+    expect((await Analysis.findById(id))!.status).toBe('completed');
+    expect(await Pair.countDocuments({ analysisId: id, flagged: true })).toBe(3);
+    await request(harness.app).get(`/api/v1/analyses/${id.toString()}`).set('X-Api-Key', 'test-api-key').expect(200);
   });
 });

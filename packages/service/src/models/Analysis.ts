@@ -6,6 +6,20 @@ const paramsSchema = new Schema(
     w: { type: Number, required: true },
     basecodeMaxFreq: { type: Number, required: true },
     flagThreshold: { type: Number, required: true },
+    // Optional because older documents don't have them; for those the worker
+    // falls back to core's defaults.
+    minSharedFingerprints: { type: Number, required: false },
+    corpusCapMin: { type: Number, required: false },
+    corpusCapFraction: { type: Number, required: false },
+  },
+  { _id: false },
+);
+
+const starterCodeSchema = new Schema(
+  {
+    problemRef: { type: String, required: true },
+    language: { type: String, enum: ['cpp', 'python'], required: true },
+    source: { type: String, required: true },
   },
   { _id: false },
 );
@@ -57,6 +71,8 @@ const analysisSchema = new Schema({
   // change to core's defaults can't retroactively change what an
   // already-created analysis says it ran with.
   params: { type: paramsSchema, required: true },
+  // Code given to every contestant; its fingerprints are subtracted before matching.
+  starterCode: { type: [starterCodeSchema], required: false, default: undefined },
   status: { type: String, enum: ['queued', 'running', 'completed', 'failed'], required: true, default: 'queued' },
   progress: { type: Number, required: true, default: 0, min: 0, max: 100 },
   error: { type: String, required: false },

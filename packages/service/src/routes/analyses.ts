@@ -1,7 +1,15 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { Queue } from 'bullmq';
-import { DEFAULT_K, DEFAULT_W, DEFAULT_BASECODE_MAX_FREQ, DEFAULT_FLAG_THRESHOLD } from '@nakalchi/core';
+import {
+  DEFAULT_K,
+  DEFAULT_W,
+  DEFAULT_BASECODE_MAX_FREQ,
+  DEFAULT_FLAG_THRESHOLD,
+  DEFAULT_MIN_SHARED_FINGERPRINTS,
+  DEFAULT_CORPUS_CAP,
+  DEFAULT_CORPUS_CAP_FRACTION,
+} from '@nakalchi/core';
 import { Analysis } from '../models/Analysis.js';
 import { SubmissionSnapshot } from '../models/SubmissionSnapshot.js';
 import { Pair, maxSimOf } from '../models/Pair.js';
@@ -18,17 +26,30 @@ import {
   encodeAnalysisCursor,
 } from '../lib/pagination.js';
 import { enqueueAnalysis, type AnalyzeJobData } from '../queue/queues.js';
-import { MAX_SUBMISSION_SIZE_BYTES, MAX_CORPUS_SIZE } from '../lib/limits.js';
+import { MAX_SUBMISSION_SIZE_BYTES, MAX_CORPUS_SIZE, MAX_STARTER_CODE_TOTAL_BYTES } from '../lib/limits.js';
+
+const languageSchema = z.enum(['cpp', 'python']);
+const sourceSchema = z
+  .string()
+  .min(1)
+  .refine((s) => Buffer.byteLength(s, 'utf8') <= MAX_SUBMISSION_SIZE_BYTES, {
+    message: `source exceeds the ${MAX_SUBMISSION_SIZE_BYTES}-byte per-submission cap`,
+  });
 
 const submissionSchema = z.object({
   externalId: z.string().min(1),
   userRef: z.string().min(1),
   problemRef: z.string().min(1),
-  language: z.enum(['cpp', 'python']),
-  source: z.string().min(1).refine((s) => Buffer.byteLength(s, 'utf8') <= MAX_SUBMISSION_SIZE_BYTES, {
-    message: `source exceeds the ${MAX_SUBMISSION_SIZE_BYTES}-byte per-submission cap`,
-  }),
+  language: languageSchema,
+  source: sourceSchema,
 });
+
+const starterCodeSchema = z
+  .array(z.object({ problemRef: z.string().min(1), language: languageSchema, source: sourceSchema }))
+  .refine((all) => all.reduce((sum, s) => sum + Buffer.byteLength(s.source, 'utf8'), 0) <= MAX_STARTER_CODE_TOTAL_BYTES, {
+    message: `starterCode exceeds ${MAX_STARTER_CODE_TOTAL_BYTES} bytes in total`,
+  })
+  .optional();
 
 const paramsOverrideSchema = z
   .object({
@@ -65,6 +86,7 @@ const directModeBodySchema = z.object({
   params: paramsOverrideSchema,
   // Implied addition beyond §4.2's literal body shape - see phase plan.
   callbackUrl: callbackUrlSchema,
+  starterCode: starterCodeSchema,
   submissions: z.array(submissionSchema).min(1).max(MAX_CORPUS_SIZE),
 });
 
@@ -77,6 +99,7 @@ const directModeBodySchema = z.object({
 const pullModeBodySchema = z.object({
   params: paramsOverrideSchema,
   callbackUrl: callbackUrlSchema,
+  starterCode: starterCodeSchema,
   source: z.literal('codearena'),
   contestId: z.string().min(1),
   problemIds: z.array(z.string().min(1)).min(1),
@@ -90,6 +113,10 @@ function resolveParams(paramsOverride: z.infer<typeof paramsOverrideSchema>) {
     w: paramsOverride?.w ?? DEFAULT_W,
     basecodeMaxFreq: paramsOverride?.basecodeMaxFreq ?? DEFAULT_BASECODE_MAX_FREQ,
     flagThreshold: paramsOverride?.flagThreshold ?? DEFAULT_FLAG_THRESHOLD,
+    // Not overridable per request, but recorded so the result stays explainable.
+    minSharedFingerprints: DEFAULT_MIN_SHARED_FINGERPRINTS,
+    corpusCapMin: DEFAULT_CORPUS_CAP,
+    corpusCapFraction: DEFAULT_CORPUS_CAP_FRACTION,
   };
 }
 
@@ -106,12 +133,13 @@ export function createAnalysesRouter(queue: Queue<AnalyzeJobData>): Router {
           if (!parsed.success) {
             throw new ApiError(422, 'validation_error', 'Invalid request body.', parsed.error.flatten());
           }
-          const { params: paramsOverride, callbackUrl, contestId, problemIds } = parsed.data;
+          const { params: paramsOverride, callbackUrl, starterCode, contestId, problemIds } = parsed.data;
 
           const analysis = await Analysis.create({
             source: 'codearena',
             contestRef: { contestId, problemIds },
             params: resolveParams(paramsOverride),
+            starterCode,
             status: 'queued',
             webhook: callbackUrl ? { url: callbackUrl, attempts: 0, delivered: false } : undefined,
           });
@@ -126,11 +154,12 @@ export function createAnalysesRouter(queue: Queue<AnalyzeJobData>): Router {
         if (!parsed.success) {
           throw new ApiError(422, 'validation_error', 'Invalid request body.', parsed.error.flatten());
         }
-        const { params: paramsOverride, callbackUrl, submissions } = parsed.data;
+        const { params: paramsOverride, callbackUrl, starterCode, submissions } = parsed.data;
 
         const analysis = await Analysis.create({
           source: 'api',
           params: resolveParams(paramsOverride),
+          starterCode,
           status: 'queued',
           webhook: callbackUrl ? { url: callbackUrl, attempts: 0, delivered: false } : undefined,
         });
@@ -248,7 +277,7 @@ export function createAnalysesRouter(queue: Queue<AnalyzeJobData>): Router {
   router.get('/analyses/:id', (req: Request, res: Response, next: NextFunction) => {
     void (async () => {
       try {
-        const analysis = await Analysis.findById(req.params.id).lean();
+        const analysis = await Analysis.findById(req.params.id, { starterCode: 0 }).lean();
         if (!analysis) {
           throw new ApiError(404, 'not_found', 'Analysis not found.');
         }
