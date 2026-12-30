@@ -148,15 +148,16 @@ export async function processAnalyzeJob(job: Job<AnalyzeJobData>): Promise<void>
       }
     }
 
-    // --- Stage 2: matching, partitioned by problemRef ---
-    // Fingerprints are never meaningfully compared across different
-    // problems, so analyzeCorpus is called once PER problemRef group,
-    // not once across the whole multi-problem batch.
-    const byProblem = new Map<string, typeof snapshots>();
+    // --- Stage 2: matching, partitioned by problem and language ---
+    // Fingerprints are never meaningfully compared across problems or
+    // languages, and mixing them would skew the document frequencies that
+    // template filtering relies on. So analyzeCorpus runs once per partition.
+    const partitions = new Map<string, typeof snapshots>();
     for (const snap of snapshots) {
-      const list = byProblem.get(snap.problemRef);
+      const key = JSON.stringify([snap.problemRef, snap.language]);
+      const list = partitions.get(key);
       if (list) list.push(snap);
-      else byProblem.set(snap.problemRef, [snap]);
+      else partitions.set(key, [snap]);
     }
 
     const snapshotMeta = new Map(snapshots.map((s) => [s._id.toString(), { userRef: s.userRef }]));
@@ -164,10 +165,11 @@ export async function processAnalyzeJob(job: Job<AnalyzeJobData>): Promise<void>
     const allPairDocs: unknown[] = [];
     let candidatePairsTotal = 0;
     let flaggedTotal = 0;
-    let groupsDone = 0;
+    let partitionsDone = 0;
 
-    for (const [problemRef, group] of byProblem) {
-      const submissionInputs: SubmissionInput[] = group.map((s) => ({
+    for (const partition of partitions.values()) {
+      const { problemRef } = partition[0]!;
+      const submissionInputs: SubmissionInput[] = partition.map((s) => ({
         id: s._id.toString(),
         language: s.language as Language,
         source: decodedSources.get(s._id.toString())!,
@@ -199,13 +201,13 @@ export async function processAnalyzeJob(job: Job<AnalyzeJobData>): Promise<void>
       candidatePairsTotal += result.stats.candidatePairs;
       flaggedTotal += result.pairs.filter((p) => p.flagged).length;
 
-      // Progress granularity within stage 2 is per-problemRef-group, not
+      // Progress granularity within stage 2 is per partition, not
       // per-N-submissions: core's analyzeCorpus() is a synchronous,
       // zero-I/O black box with no progress callback hook, and core stays
       // unchanged this phase - this is the finest granularity available
       // without touching core.
-      groupsDone += 1;
-      analysis.progress = 50 + Math.min(49, Math.round((groupsDone / byProblem.size) * 50));
+      partitionsDone += 1;
+      analysis.progress = 50 + Math.min(49, Math.round((partitionsDone / partitions.size) * 50));
       await analysis.save();
     }
 
