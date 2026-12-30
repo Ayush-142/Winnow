@@ -111,7 +111,15 @@ only, and the analysis records it in `reducedPartitions`. Same container,
 
 Pairs are also built and stored 1,000 at a time now, so the two tables above
 measure slightly more than the current code: 1 × 1,250 takes 341 MB, and its
-`coreMs` no longer includes building regions.
+`coreMs` no longer includes building regions. The 8 × 1,250 run
+repeated on the final code: 363 MB, longest core time 10.2s, 2 min 28 s.
+
+**Kill and restart** (`packages/service/test/e2e/kill-restart.ts`, 300
+submissions, real worker process, 2026-12-30): SIGKILLed with 1,000 pairs
+stored, the restarted worker finished with 44,850 pairs, the same as an
+uninterrupted run, and no duplicates. The previous algorithm gave 7,080 for this
+corpus; its 300 files have only five distinct token streams, all alike, so all
+300 · 299 / 2 pairs are now found.
 
 To repeat: start `docker compose`'s mongo and redis, run the worker image with
 `--memory 577m --memory-swap 577m`, then
