@@ -3,8 +3,9 @@
 A source-code plagiarism detection engine for competitive programming
 judges, based on the Stanford winnowing algorithm (the algorithm behind
 MOSS), built as a standalone service and integrated with
-[CodeArena](../Code%20Arena). Full design rationale and
-acceptance criteria: [ARCHITECTURE.md](Architecture.md).
+CodeArena, an online judge in its own repository. (`ARCHITECTURE.md` and
+`BUGLOG.md`, mentioned here and in code comments, are private design notes
+that are not part of this repository.)
 
 ## The problem
 
@@ -58,10 +59,10 @@ Across submissions:
 
 ```
 all fingerprints ──► BASE-CODE FILTER (drop hashes present in starter code
-                     or in > P% of all submissions — kills template noise)
+                     or in > P% of distinct submissions — kills template noise)
                 ──► INVERTED INDEX  hash → [ (submissionId, position), ... ]
                 ──► CANDIDATE PAIRS (pairs sharing ≥ minShared hashes;
-                     avoids O(n²) full comparison)
+                     avoids O(n²) full comparison, but is not lossless)
                 ──► PAIR SCORING
                        sim(A→B) = |FP(A) ∩ FP(B)| / |FP(A)|   (asymmetric, both directions)
                 ──► REGION EXTRACTION (merge consecutive matching positions
@@ -69,8 +70,20 @@ all fingerprints ──► BASE-CODE FILTER (drop hashes present in starter code
 ```
 
 Default parameters (`packages/core/src/config.ts`, single source of truth):
-`k=17`, `w=4` (detection guarantee: any match ≥ 20 tokens), `basecodeMaxFreq=0.5`,
-`minSharedFingerprints=5`, `flagThreshold=0.35`.
+`k=17`, `w=4` (any shared run of ≥ 20 tokens yields a common fingerprint),
+`basecodeMaxFreq=0.5`, `minSharedFingerprints=5`, `flagThreshold=0.35`.
+
+That guarantee is about fingerprints, not about final results: the base-code
+filter and the `minShared` cut-off come after it and can drop a real match.
+
+Three rules keep simple tricks and mass copying from defeating the filter:
+
+- Submissions with identical normalized tokens form one group, which counts
+  once. A solution handed in 200 times is not mistaken for a template. Groups
+  over 100 are reported as pairs with one representative, not all pairs.
+- The frequency rule needs at least 10 distinct submissions, and a second cap
+  drops fingerprints held by more than max(100, 20%) of them.
+- In C++, empty statements and unused literal variables are removed first.
 
 Similarity is asymmetric and reported both directions (`simAtoB`, `simBtoA`)
 because a 30-line submission lifted wholesale into a 300-line one produces a
@@ -94,24 +107,36 @@ is limited to 1,250 submissions, the largest size measured to fit the
 production worker's memory and time budget. Details, including the comparison
 with the previous algorithm: [docs/benchmarks.md](docs/benchmarks.md).
 
-**Detection accuracy** (a distinct claim from performance): real corpus
-test (`packages/core/test/pipeline.test.ts`, `corpus/two-sum-cpp`) — all 6
-disguise variants of a source solution flag against it; zero false
-positives among 10 genuinely independent solutions; the two adversarial
-"evasion" variants that deliberately exceed the disguise spec do *not*
-flag (0.26 and 0.11 similarity vs. a 0.35 threshold) — see
-[docs/detection-boundary.md](docs/detection-boundary.md) for exactly where
-token-level winnowing stops working and why.
+**Detection behaviour** (`packages/core/test/pipeline.test.ts`): on the
+fixture corpus `corpus/two-sum-cpp`, which is **AI-generated** and so says
+nothing about accuracy on real student code, all 6 disguise variants of a
+solution flag against it, none of the 10 independently structured solutions
+flag against each other, and the two "evasion" variants that deliberately
+exceed the disguise spec do *not* flag against it (0.33 and 0.24 against a
+threshold of 0.35).
+
+**Property tests** (`packages/core/test/properties.test.ts`): 10,000 random
+trials check the winnowing guarantee itself. That renaming identifiers changes
+nothing is checked with 1,000 trials per language.
+
+What gets past the detector, with measured examples:
+[docs/detection-boundary.md](docs/detection-boundary.md).
 
 ## Limitations
 
+- **Cheap no-op edits can still evade it.** Empty statements and unused
+  literal variables are handled, but six well-placed `{ }`, `int zz;` or
+  `(void)0;` still take a copy below the threshold
+  ([measurements](docs/detection-boundary.md#what-still-evades-detection)).
+- **Small corpora need starter code.** With fewer than 10 distinct
+  submissions, a shared template is only removed if passed as `starterCode`.
 - **Single-language matching only.** No cross-language detection (e.g. a
   C++ solution copied into Python) — out of scope for v1.
 - **Token-level matching can be evaded by real control-flow restructuring.**
   `docs/detection-boundary.md` demonstrates this directly: splitting a
   matched loop into a helper function drops similarity from a clean flag to
-  0.26; a partial copy with even one edited line inside the matched region
-  fragments it enough to drop to 0.11 — both below the 0.35 threshold,
+  0.33; a partial copy with even one edited line inside the matched region
+  fragments it enough to drop to 0.24 — both below the 0.35 threshold,
   despite region-extraction still locating the actual copied block. AST-level
   structural fingerprinting (ARCHITECTURE.md, stretch goal) is the intended
   countermeasure — not built in v1; widening the winnowing window or
@@ -156,8 +181,7 @@ token-level winnowing stops working and why.
      (`nakalchi webhook: no contest pending this analysisId (yet)`) on
      CodeArena's side each time, never surfaced as a hard error.
 
-  Full narrative and real log output: this file's git history and
-  [docs/e2e-codearena.md](docs/e2e-codearena.md)'s "Failure
+  Full narrative and real log output: [docs/e2e-codearena.md](docs/e2e-codearena.md)'s "Failure
   isolation" section.
 - **Very short solutions look artificially similar.** No dedicated minimum
   token-count floor is enforced yet; extremely short problems (e.g. A+B)
@@ -168,14 +192,17 @@ token-level winnowing stops working and why.
 
 ```
 POST /analyses
-  body: { params?, submissions: [{ externalId, userRef, problemRef,
-          language, source }] }                       # direct mode
-     or { source: "codearena", contestId, problemIds } # pull mode
+  body: { submissions: [{ externalId, userRef, problemRef,
+          language, source }] }                        # direct mode, max 1,250
+     or { source: "codearena", contestId, problemIds } # pull mode, same limit
+  both also take: params?, callbackUrl?,
+          starterCode?: [{ problemRef, language, source }]  # max 1 MB in total
   → 202 { analysisId }
 
 GET  /analyses                    → paginated list; ?status=&cursor=&limit=
 GET  /analyses/:id                → status, progress, stats
-GET  /analyses/:id/pairs          → paginated; ?minSim=&flaggedOnly=&problemRef=
+GET  /analyses/:id/pairs          → paginated, highest maxSim first;
+                                    ?minSim=&flaggedOnly=&problemRef=
 GET  /pairs/:id                   → pair + regions + both full sources
 GET  /admin/stats                 → analyses/day, p50/p95 analysis wall time
 GET  /healthz | /readyz           → unauthenticated, outside /api/v1
@@ -216,7 +243,7 @@ Analysis created: 6a5bd8c18bbf5b5796e71a34
   status=completed progress=100%
 Analysis completed: {
   submissions: 16,
-  fingerprints: 953,
+  fingerprints: 955,
   candidatePairs: 23,
   flaggedPairs: 17,
   wallMs: 333
@@ -232,7 +259,7 @@ caches are warm (a `docker compose up -d` re-run reuses the named
 
 Monorepo via npm workspaces: `packages/core` (pure algorithm library, zero
 I/O), `packages/service` (Express API + BullMQ worker), `packages/web`
-(Next.js report UI). Full structure and data model: ARCHITECTURE.md §3–§4.
+(Next.js report UI, behind HTTP Basic Auth in production).
 
 ## Production deployment
 

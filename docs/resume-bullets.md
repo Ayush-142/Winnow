@@ -1,19 +1,30 @@
 # Resume bullets
 
-Numbers below are real, copied from
-`docs/benchmarks.md`'s "In-situ (Azure VM)" section
-(`bench/corpus.bench.ts`, n=1,000, real deploy VM, both stacks resident) —
-not estimated or retyped from memory.
+Every number here comes from `docs/benchmarks.md` or a named test. Check it
+against those before using it.
 
-- Implemented the MOSS winnowing algorithm from the SIGMOD paper
-  (Schleimer, Wilkerson, Aiken) for source-code plagiarism detection.
-- Detection robust to identifier renaming, reformatting, and function
-  reordering — verified via property-based testing (fast-check) over
-  10,000+ randomized trials of the winnowing (t,k)-guarantee.
-- Analyzed **1,000** submissions in **1.42s** on a 2-vCPU Azure VM via
-  inverted-index candidate pruning — **~51×** fewer pairwise comparisons
-  than naive O(n²) matching (9,785 candidate pairs vs. 499,500 full pairs).
-- Integrated with a live judge platform (CodeArena) end-to-end: contest
-  finalization → async analysis → webhook-notified plagiarism report,
-  demonstrated with failure isolation (judge stays fully operational when
-  the analysis service is down).
+- Implemented the winnowing algorithm behind MOSS from the SIGMOD paper
+  (Schleimer, Wilkerson, Aiken) for source-code plagiarism detection, with
+  property-based tests (fast-check): 10,000 random trials of the winnowing
+  guarantee, and 1,000 per language showing that renaming identifiers changes
+  nothing.
+- Found and fixed a scaling bug where widely shared solutions were filtered
+  out as boilerplate: on a seeded 1,000-submission benchmark, planted copies
+  caught went from 9 of 73 to 73 of 73.
+- Analyzes 1,000 submissions in about 2s on a laptop (Ryzen 5 7530U, one
+  thread); an inverted index limits scoring to 7% of all pairs. The pruning is
+  heuristic, not lossless.
+- Integrated with a live judge platform (CodeArena) end to end: contest
+  finalization → async analysis → signed webhook → plagiarism report, with the
+  judge staying fully operational when the analysis service is down.
+
+## Don't claim
+
+- **"10,000 trials of rename invariance."** The 10,000 cover the winnowing
+  guarantee; renaming gets 1,000 per language.
+- **"4.5x faster."** That is a micro-benchmark of the hash arithmetic alone
+  (Number vs. BigInt), not of an analysis.
+- **Any accuracy percentage.** The fixture corpus is AI-generated and small,
+  and the benchmark corpus is synthetic.
+- **The old "1.42s on Azure" and "51x fewer comparisons".** Both describe the
+  previous algorithm, which was fast partly because it dropped real matches.

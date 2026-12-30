@@ -30,7 +30,8 @@ export const DEFAULT_W = 4;
  *   -> about 1-in-2-million odds of even one accidental collision across
  *      an entire ~1e6-fingerprint corpus. Negligible.
  *
- * Performance vs a BigInt-based single 64-bit hash: measured in
+ * Performance vs a BigInt-based single 64-bit hash (this arithmetic alone,
+ * not a whole analysis): measured in
  * bench/hash-representation.bench.ts, 5,000,000 rolling-update iterations,
  * one multiply+add+reduce per iteration either way:
  *   Number-based: 195.1 ms

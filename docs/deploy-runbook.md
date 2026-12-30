@@ -4,7 +4,7 @@ Nakalchi deploys onto CodeArena's *existing*
 VM, joining its Docker network to reach CodeArena's already-running
 `mongo`/`redis` containers — not independent infrastructure (confirmed
 topology, see plan review). Every command below was actually run on the VM
-(`Ayush@98.70.24.7`, Azure B2s, Ubuntu 24.04) via SSH; output is real,
+(`<user>@<vm-ip>`, Azure B2s, Ubuntu 24.04) via SSH; output is real,
 captured at the time, not invented ahead of execution (ARCHITECTURE.md's
 no-fabricated-confirmations rule). Steps not yet run are marked "PENDING" with the command ready to
 go.
@@ -316,7 +316,7 @@ DuckDNS subdomain `nakalchi-ayush` had no existing DNS record (`dig` came
 back empty) — registered by the user, confirmed propagated:
 ```
 $ dig +short nakalchi-ayush.duckdns.org
-98.70.24.7
+<vm-ip>
 ```
 Appended to CodeArena's `Caddyfile` (domain hardcoded — a new container env
 var can't reach an already-running container, so `caddy reload` would not
@@ -379,16 +379,16 @@ Token itself is **not** in this file or in git — lives only in
 unversioned files"). Cron, absolute path (not `~`, which cron doesn't
 reliably expand):
 ```bash
-( crontab -l 2>/dev/null; echo "*/5 * * * * /home/Ayush/duckdns/duck.sh >/dev/null 2>&1" ) | crontab -
+( crontab -l 2>/dev/null; echo "*/5 * * * * /home/<user>/duckdns/duck.sh >/dev/null 2>&1" ) | crontab -
 ```
 Verified with a real manual run before relying on the cron:
 ```
 $ ~/duckdns/duck.sh && cat ~/duckdns/duck.log
 OK
 $ crontab -l
-*/5 * * * * /home/Ayush/duckdns/duck.sh >/dev/null 2>&1
+*/5 * * * * /home/<user>/duckdns/duck.sh >/dev/null 2>&1
 $ ls -la ~/duckdns/duck.sh
--rwx------ 1 Ayush Ayush 165 ...  duck.sh
+-rwx------ 1 <user> <user> 165 ...  duck.sh
 ```
 
 ## 11. In-situ bench — NEEDS A RERUN
@@ -407,8 +407,8 @@ docker compose -f docker-compose.prod.yml logs nakalchi-worker | grep '"matched"
 ## 12. Backup cron — DONE
 
 ```cron
-0 3 * * * docker exec codearena-mongo-1 mongodump -u nakalchi_svc -p '<pass>' --authenticationDatabase Nakalchi --db=Nakalchi --archive --gzip > /home/Ayush/backups/nakalchi-$(date +\%Y\%m\%d).gz 2>>/home/Ayush/backups/backup.log
-0 4 * * * find /home/Ayush/backups/ -name 'nakalchi-*.gz' -mtime +14 -delete
+0 3 * * * docker exec codearena-mongo-1 mongodump -u nakalchi_svc -p '<pass>' --authenticationDatabase Nakalchi --db=Nakalchi --archive --gzip > /home/<user>/backups/nakalchi-$(date +\%Y\%m\%d).gz 2>>/home/<user>/backups/backup.log
+0 4 * * * find /home/<user>/backups/ -name 'nakalchi-*.gz' -mtime +14 -delete
 ```
 Installed via `crontab` (not `crontab -e`, non-interactive over SSH).
 Streamed directly to the host via stdout redirect — nothing written inside
@@ -417,7 +417,7 @@ the `mongo` container.
 **Restore, verified for real against the actual binary, not left
 untested:**
 ```bash
-cat /home/Ayush/backups/nakalchi-YYYYMMDD.gz | \
+cat /home/<user>/backups/nakalchi-YYYYMMDD.gz | \
   docker exec -i codearena-mongo-1 mongorestore -u nakalchi_svc -p '<pass>' \
   --authenticationDatabase Nakalchi --archive --gzip \
   --nsInclude='Nakalchi.*' --drop
@@ -482,10 +482,9 @@ mocked), `endAt` passed, `GET .../leaderboard` finalized on the first call
 Cross-checked directly against Nakalchi's own API (bypassing CodeArena
 entirely): `GET /api/v1/analyses/6a5cbf7f9b125fbc8b1fa273` →
 `{"status":"completed","stats":{"submissions":2,"fingerprints":92,"candidatePairs":0,"flaggedPairs":0,"wallMs":383}}`.
-`flaggedPairs: 0` is expected, not a bug: 2 byte-identical submissions →
-every shared hash hits `docFreq/N = 2/2 = 1.0`, correctly excluded as
-"template" by `basecodeMaxFreq` (same documented edge case as the
-`idempotency.test.ts` finding).
+`flaggedPairs: 0` was accepted as expected at the time. It was in fact a bug:
+two identical submissions were filtered out as a template. The fixed version
+reports one flagged pair with similarity 1.0 for the same input.
 
 **Deep-link:** CodeArena's admin contest page (`/admin/contests/:id`) is a
 client-rendered SPA — `curl` only sees a loading skeleton, no JS executes,

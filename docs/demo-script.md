@@ -34,7 +34,7 @@ Analysis created: 6a5bd61a6ce19fbad47c36eb
   status=completed progress=100%
 Analysis completed: {
   submissions: 16,
-  fingerprints: 953,
+  fingerprints: 955,
   candidatePairs: 23,
   flaggedPairs: 17,
   wallMs: 534

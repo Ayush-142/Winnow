@@ -91,7 +91,8 @@ To repeat: start `docker compose`'s mongo and redis, run the worker image with
 
 ## Inverted index key representation (`bench/index-key.bench.ts`)
 
-500,000 postings across 50,000 distinct hash buckets, comparing a
+Development machine, not re-run since the first version. 500,000 postings
+across 50,000 distinct hash buckets, comparing a
 string-concatenated key (`Map<string, Posting[]>`) against a nested
 `Map<number, Map<number, Posting[]>>`:
 
@@ -106,9 +107,12 @@ Map-object-per-`h1`-bucket would make string keys faster); measuring
 overturned the assumption, so `match/index.ts` implements the nested Map,
 per this project's "verify claims, don't assert them" discipline.
 
-## Hash representation (`bench/hash-representation.bench.ts`, for reference)
+## Hash representation (`bench/hash-representation.bench.ts`)
 
-Still the basis for `config.ts`'s double-hashing design:
+A **micro-benchmark of the hash arithmetic only**: one multiply, add and
+reduce per iteration, nothing else. It is why `config.ts` uses plain Numbers.
+It does not mean an analysis is 4.5x faster; hashing is a small part of one.
+Development machine, not re-run since the first version:
 
 | representation | time (5,000,000 rolling-update iterations) |
 |---|---|
