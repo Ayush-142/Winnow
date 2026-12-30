@@ -6,6 +6,15 @@ export interface AuthConfig {
   production: boolean;
 }
 
+/** The login as configured on the server; the same for the middleware and lib/api.ts. */
+export function loginConfig(): AuthConfig {
+  return {
+    username: process.env.WINNOW_WEB_USERNAME,
+    password: process.env.WINNOW_WEB_PASSWORD,
+    production: process.env.NODE_ENV === 'production',
+  };
+}
+
 /**
  * Compares SHA-256 digests without exiting early, so the time taken reveals
  * neither the length of the secret nor how much of it matched. Middleware

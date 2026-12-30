@@ -1,4 +1,6 @@
 import 'server-only';
+import { headers } from 'next/headers';
+import { checkBasicAuth, loginConfig } from './basicAuth';
 import type {
   AdminStats,
   AnalysisDetail,
@@ -40,12 +42,24 @@ function getConfig(): { baseUrl: string; apiKey: string } {
   return { baseUrl, apiKey };
 }
 
+/**
+ * Everything the UI shows comes through request() with the server's own API
+ * key, so the visitor's login is checked here too, not only in middleware: if
+ * that is ever bypassed or misconfigured, no data is fetched.
+ */
+async function requireLogin(): Promise<void> {
+  const result = await checkBasicAuth((await headers()).get('authorization'), loginConfig());
+  if (result === 'misconfigured') throw new ApiClientError(503, 'login_not_configured', 'Login is not configured.');
+  if (result !== 'allowed') throw new ApiClientError(401, 'unauthorized', 'Authentication required.');
+}
+
 // Deliberately `object`, not an indexed Record type: the concrete params
 // interfaces (ListAnalysesParams, etc.) have no index signature, and
 // TypeScript doesn't consider a type without one assignable to one that
 // requires it even when structurally compatible - `object` sidesteps that
 // without needing a cast at every call site.
 async function request<T>(path: string, params?: object): Promise<T> {
+  await requireLogin();
   const { baseUrl, apiKey } = getConfig();
   const url = new URL(path, baseUrl);
   if (params) {
