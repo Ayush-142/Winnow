@@ -6,7 +6,7 @@ import { logger } from '../lib/logger.js';
 import { Pair } from '../models/Pair.js';
 import type { AnalysisDoc } from '../models/Analysis.js';
 
-const MAX_ATTEMPTS = 3; // ARCHITECTURE.md: "3 retries with exponential backoff"
+export const MAX_ATTEMPTS = 3; // ARCHITECTURE.md: "3 retries with exponential backoff"
 const BACKOFF_BASE_MS = 2_000; // Winnow-introduced constant, same treatment as JOB_BACKOFF_BASE_MS
 
 function sign(body: string): string {

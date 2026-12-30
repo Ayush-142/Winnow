@@ -409,6 +409,15 @@ log line; it should stay under 15000:
 docker compose -f docker-compose.prod.yml logs winnow-worker | grep '"matched"'
 ```
 
+**If an analysis kills the worker** (out of memory, or SIGKILL), it is retried
+once. After the second kill it ends as `failed` and its webhook is sent, so it
+cannot keep the worker in a crash loop. BullMQ only notices a dead worker once
+its 30s job lock has expired, so this takes a few minutes: 2 min 49 s in a test
+with a real worker container kept too small on purpose. Its error reads "the
+worker processing this analysis was killed or stopped responding repeatedly".
+A sweep at worker start and every minute after also finishes failures and
+webhooks (up to 24 hours old) that a dying worker left behind.
+
 ## 12. Backup cron — DONE
 
 ```cron

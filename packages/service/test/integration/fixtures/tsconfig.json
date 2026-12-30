@@ -1,0 +1,4 @@
+{
+  "extends": "../../../../../tsconfig.base.json",
+  "compilerOptions": { "paths": { "@winnow/core": ["../../../../core/src/index.ts"] } }
+}

@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import { Worker, UnrecoverableError, type Job } from 'bullmq';
+import { Worker, UnrecoverableError, type Job, type WorkerOptions } from 'bullmq';
 import mongoose, { type HydratedDocument } from 'mongoose';
 import type { Logger } from 'pino';
 import type { Language, PairScore, SubmissionInput } from '@winnow/core';
@@ -16,7 +16,8 @@ import { Analysis, type AnalysisDoc, type ReducedPartition } from '../models/Ana
 import { SubmissionSnapshot } from '../models/SubmissionSnapshot.js';
 import { Pair } from '../models/Pair.js';
 import { deliverWebhook } from '../webhooks/notify.js';
-import { ANALYZE_QUEUE_NAME, createRedisConnection, type AnalyzeJobData } from './queues.js';
+import { ANALYZE_QUEUE_NAME, createAnalyzeQueue, createRedisConnection, type AnalyzeJobData } from './queues.js';
+import { failAnalysis, startRecovery } from './recovery.js';
 
 /** Submissions per metadata write and progress update; also how often the event loop gets to renew the job lock. */
 const METADATA_BATCH = 25;
@@ -289,12 +290,22 @@ export async function processAnalyzeJob(job: Job<AnalyzeJobData>): Promise<void>
   }
 }
 
-export function startAnalysisWorker(): Worker<AnalyzeJobData> {
+/**
+ * If a worker dies mid-job, its lock on the job runs out (30s) and the next
+ * stalled check (every 30s) hands the job to a live worker. The second time that
+ * happens to a job, BullMQ marks it, and whichever worker picks it up next fails
+ * it with an UnrecoverableError instead of processing it - so a corpus that
+ * kills the worker ends in the 'failed' handler below, not in a crash loop.
+ */
+export function startAnalysisWorker(
+  timing: Pick<WorkerOptions, 'lockDuration' | 'stalledInterval'> = {},
+): Worker<AnalyzeJobData> {
   const connection = createRedisConnection();
   const worker = new Worker<AnalyzeJobData>(ANALYZE_QUEUE_NAME, processAnalyzeJob, {
     connection,
     prefix: env.QUEUE_PREFIX,
     concurrency: env.WORKER_CONCURRENCY,
+    ...timing,
   });
 
   // Terminal failure (§3.2 step 7): BullMQ's own failed-job set is the
@@ -315,20 +326,14 @@ export function startAnalysisWorker(): Worker<AnalyzeJobData> {
       const isTerminal = job.attemptsMade >= attemptsMax || err instanceof UnrecoverableError;
       if (!isTerminal) return; // will be retried, not terminal yet
 
-      const analysis = await Analysis.findById(job.data.analysisId);
-      if (!analysis || analysis.status === 'completed') return;
-
-      analysis.status = 'failed';
-      analysis.error = err instanceof Error ? err.message : String(err);
-      analysis.completedAt = new Date();
-      await analysis.save();
-
-      logger.error({ analysisId: job.data.analysisId, err }, 'analysis permanently failed');
-      if (analysis.webhook) {
-        await deliverWebhook(analysis);
-      }
-    })();
+      await failAnalysis(job.data.analysisId, err instanceof Error ? err.message : String(err));
+    })().catch((error: unknown) => {
+      logger.error({ analysisId: job?.data.analysisId, err: error }, 'could not record the failure, leaving it to recovery');
+    });
   });
+
+  const stopRecovery = startRecovery(createAnalyzeQueue(connection));
+  worker.on('closing', stopRecovery);
 
   return worker;
 }
