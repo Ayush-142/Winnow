@@ -4,6 +4,9 @@ const sideRefSchema = new Schema(
   {
     snapshotId: { type: Schema.Types.ObjectId, required: true },
     userRef: { type: String, required: true },
+    // Submissions identical to this one, itself included (core's copiesA/copiesB).
+    // Absent on pairs from before it was added.
+    copies: { type: Number, required: false },
   },
   { _id: false },
 );

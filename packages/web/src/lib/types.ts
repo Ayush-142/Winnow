@@ -11,6 +11,10 @@ export interface AnalysisStats {
   fingerprints: number;
   candidatePairs: number;
   flaggedPairs: number;
+  /** Groups of identical submissions; absent on results stored before these were recorded. */
+  copyGroups?: number;
+  copiedSubmissions?: number;
+  largestCopyGroup?: number;
   wallMs: number;
 }
 
@@ -57,6 +61,8 @@ export interface PaginatedAnalyses {
 export interface PairSideRef {
   snapshotId: string;
   userRef: string;
+  /** Submissions identical to this one, itself included; absent on older results. */
+  copies?: number;
 }
 
 /** GET /analyses/:id/pairs row shape - `regions` is deliberately projected out server-side. */
@@ -80,6 +86,8 @@ export interface PaginatedPairs {
 
 export interface PairDetailSide {
   userRef: string;
+  /** Submissions identical to this one, itself included; absent on older results. */
+  copies?: number;
   language: Language;
   source: string;
 }

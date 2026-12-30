@@ -54,6 +54,20 @@ describe('identical copies', () => {
     expect(new Set(pairs.flatMap((p) => [p.a, p.b])).size).toBe(101);
   });
 
+  it('report the size of the copy group, which the number of pairs does not show', () => {
+    for (const [count, pairCount] of [[100, 4950], [101, 100]] as const) {
+      const { pairs, stats } = analyzeCorpus([...copies(count), ...unrelatedPrograms(12, 6)]);
+      expect(pairs).toHaveLength(pairCount);
+      expect(pairs.every((p) => p.copiesA === count && p.copiesB === count)).toBe(true);
+      expect(stats).toMatchObject({ copyGroups: 1, copiedSubmissions: count, largestCopyGroup: count });
+    }
+  });
+
+  it('are not counted when nothing but starter code was handed in', () => {
+    const { stats } = analyzeCorpus(copies(3), { starterCode: [{ language: 'cpp', source: SOL02 }] });
+    expect(stats).toMatchObject({ copyGroups: 0, copiedSubmissions: 0, largestCopyGroup: 0 });
+  });
+
   it('2,000 of 2,000 finish with a bounded number of pairs', () => {
     const start = performance.now();
     const result = analyzeCorpus(copies(2000));
@@ -112,6 +126,7 @@ describe('copies across groups', () => {
     const crossPairs = (n: number) =>
       analyzeCorpus([...copies(n), near]).pairs.filter((p) => p.a === 'near' || p.b === 'near');
     expect(crossPairs(100)).toHaveLength(100);
+    expect(crossPairs(100).every((p) => (p.a === 'near' ? [p.copiesA, p.copiesB] : [p.copiesB, p.copiesA]).join() === '1,100')).toBe(true);
     const large = crossPairs(101);
     expect(large).toHaveLength(1);
     expect([large[0]!.a, large[0]!.b].sort()).toEqual(['copy0', 'near']);

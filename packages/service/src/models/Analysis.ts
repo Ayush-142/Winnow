@@ -42,6 +42,11 @@ const statsSchema = new Schema(
     fingerprints: { type: Number, required: true, default: 0 },
     candidatePairs: { type: Number, required: true, default: 0 },
     flaggedPairs: { type: Number, required: true, default: 0 },
+    // Groups of identical submissions, summed over partitions. flaggedPairs alone
+    // misleads: 100 copies give 4,950 pairs, 101 only 100. Absent on older analyses.
+    copyGroups: { type: Number, required: false },
+    copiedSubmissions: { type: Number, required: false },
+    largestCopyGroup: { type: Number, required: false },
     wallMs: { type: Number, required: true, default: 0 },
   },
   { _id: false },

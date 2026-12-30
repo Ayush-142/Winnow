@@ -85,6 +85,9 @@ interface PartitionTotals {
   fingerprints: number;
   candidatePairs: number;
   flaggedPairs: number;
+  copyGroups: number;
+  copiedSubmissions: number;
+  largestCopyGroup: number;
 }
 
 interface PartitionResult extends PartitionTotals {
@@ -161,8 +164,8 @@ async function analyzePartition(
   const toPairDoc = (p: PairScore) => ({
     analysisId: analysis._id,
     problemRef,
-    a: { snapshotId: new mongoose.Types.ObjectId(p.a), userRef: userRefs.get(p.a)! },
-    b: { snapshotId: new mongoose.Types.ObjectId(p.b), userRef: userRefs.get(p.b)! },
+    a: { snapshotId: new mongoose.Types.ObjectId(p.a), userRef: userRefs.get(p.a)!, copies: p.copiesA },
+    b: { snapshotId: new mongoose.Types.ObjectId(p.b), userRef: userRefs.get(p.b)!, copies: p.copiesB },
     simAtoB: p.simAtoB,
     simBtoA: p.simBtoA,
     maxSim: Math.max(p.simAtoB, p.simBtoA),
@@ -191,6 +194,9 @@ async function analyzePartition(
     fingerprints: fingerprintsTotal,
     candidatePairs: stats.candidatePairs,
     flaggedPairs,
+    copyGroups: stats.copyGroups,
+    copiedSubmissions: stats.copiedSubmissions,
+    largestCopyGroup: stats.largestCopyGroup,
     reduced: stats.representativesOnly
       ? {
           problemRef,
@@ -254,7 +260,14 @@ export async function processAnalyzeJob(job: Job<AnalyzeJobData>): Promise<void>
     // a replica set anyway).
     await Pair.deleteMany({ analysisId: analysis._id });
 
-    const totals: PartitionTotals = { fingerprints: 0, candidatePairs: 0, flaggedPairs: 0 };
+    const totals: PartitionTotals = {
+      fingerprints: 0,
+      candidatePairs: 0,
+      flaggedPairs: 0,
+      copyGroups: 0,
+      copiedSubmissions: 0,
+      largestCopyGroup: 0,
+    };
     const reducedPartitions: ReducedPartition[] = [];
     let submissionsDone = 0;
     for (const partition of partitions) {
@@ -266,6 +279,9 @@ export async function processAnalyzeJob(job: Job<AnalyzeJobData>): Promise<void>
       totals.fingerprints += result.fingerprints;
       totals.candidatePairs += result.candidatePairs;
       totals.flaggedPairs += result.flaggedPairs;
+      totals.copyGroups += result.copyGroups;
+      totals.copiedSubmissions += result.copiedSubmissions;
+      totals.largestCopyGroup = Math.max(totals.largestCopyGroup, result.largestCopyGroup);
       if (result.reduced) reducedPartitions.push(result.reduced);
     }
 

@@ -80,7 +80,9 @@ These rules keep simple tricks and mass copying from defeating the filter:
 
 - Submissions with identical normalized tokens form one group, which counts
   once. A solution handed in 200 times is not mistaken for a template. Groups
-  over 100 are reported as pairs with one representative, not all pairs.
+  over 100 are reported as pairs with one representative, not all pairs, so 101
+  copies give 100 pairs where 100 give 4,950. Read `largestCopyGroup` and each
+  side's `copies` for the extent of copying, not the number of pairs.
 - At most 100,000 pairs are reported per problem and language. If there would be
   more, every group is reported through its representative, and the analysis
   says so (`reducedPartitions`).
@@ -205,8 +207,10 @@ POST /analyses
   → 202 { analysisId }
 
 GET  /analyses                    → paginated list; ?status=&cursor=&limit=
-GET  /analyses/:id                → status, progress, stats, reducedPartitions
-GET  /analyses/:id/pairs          → paginated, highest maxSim first;
+GET  /analyses/:id                → status, progress, stats (incl. largestCopyGroup),
+                                    reducedPartitions
+GET  /analyses/:id/pairs          → paginated, highest maxSim first; a.copies and
+                                    b.copies: size of each side's copy group;
                                     ?minSim=&flaggedOnly=&problemRef=
 GET  /pairs/:id                   → pair + regions + both full sources
 GET  /admin/stats                 → analyses/day, p50/p95 analysis wall time

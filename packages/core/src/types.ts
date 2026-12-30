@@ -72,6 +72,13 @@ export interface MatchRegion {
 export interface PairScore {
   a: string;
   b: string;
+  /**
+   * How many submissions, this one included, are identical to A (or B) after
+   * normalization. The number of pairs doesn't tell: 100 copies give 4,950, but
+   * 101 only 100, because larger groups are paired with one representative.
+   */
+  copiesA: number;
+  copiesB: number;
   /** |FP(A) ∩ FP(B)| / |FP(A)| - asymmetric containment, ARCHITECTURE.md §2. */
   simAtoB: number;
   /** |FP(A) ∩ FP(B)| / |FP(B)|. */
@@ -97,6 +104,10 @@ export interface AnalysisStats {
   representativesOnly: boolean;
   /** Representative pairs left out, least similar first, because even those exceeded maxPairs. */
   omittedPairs: number;
+  /** Groups of two or more identical submissions, how many submissions are in one, and the size of the largest. */
+  copyGroups: number;
+  copiedSubmissions: number;
+  largestCopyGroup: number;
 }
 
 export interface AnalysisResult {

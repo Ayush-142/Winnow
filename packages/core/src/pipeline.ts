@@ -205,11 +205,14 @@ export function matchCorpus(submissions: SubmissionInput[], opts: AnalyzeCorpusO
   const toPair = (
     a: GroupMember,
     b: GroupMember,
+    copiesA: number,
+    copiesB: number,
     score: DirectionalScore,
     tokenRegions: readonly TokenRegion[],
   ): PairScore => {
     const { regions, longestRegionTokens } = toMatchRegions(tokenRegions, a.spans, b.spans, k);
-    return { a: a.id, b: b.id, ...score, longestRegionTokens, flagged: maxSimOf(score) >= flagThreshold, regions };
+    const flagged = maxSimOf(score) >= flagThreshold;
+    return { a: a.id, b: b.id, copiesA, copiesB, ...score, longestRegionTokens, flagged, regions };
   };
 
   function* pairs(): Generator<PairScore> {
@@ -218,7 +221,9 @@ export function matchCorpus(submissions: SubmissionInput[], opts: AnalyzeCorpusO
       const tokenRegions = findTokenRegions(table, table, w);
       const firsts = representativesOnly ? 1 : pairedInFull(members);
       for (let i = 0; i < firsts; i++) {
-        for (let j = i + 1; j < members.length; j++) yield toPair(members[i]!, members[j]!, score, tokenRegions);
+        for (let j = i + 1; j < members.length; j++) {
+          yield toPair(members[i]!, members[j]!, members.length, members.length, score, tokenRegions);
+        }
       }
     }
     for (const { a, b, tableA, tableB, score } of across) {
@@ -226,7 +231,9 @@ export function matchCorpus(submissions: SubmissionInput[], opts: AnalyzeCorpusO
       const membersA = a.members.slice(0, representativesOnly ? 1 : pairedAcross(a));
       const membersB = b.members.slice(0, representativesOnly ? 1 : pairedAcross(b));
       for (const memberA of membersA) {
-        for (const memberB of membersB) yield toPair(memberA, memberB, score, tokenRegions);
+        for (const memberB of membersB) {
+          yield toPair(memberA, memberB, a.members.length, b.members.length, score, tokenRegions);
+        }
       }
     }
   }
@@ -241,6 +248,9 @@ export function matchCorpus(submissions: SubmissionInput[], opts: AnalyzeCorpusO
       possiblePairs,
       representativesOnly,
       omittedPairs: representativesOnly ? allAcross.length - across.length : 0,
+      copyGroups: within.length,
+      copiedSubmissions: within.reduce((sum, { members }) => sum + members.length, 0),
+      largestCopyGroup: within.reduce((max, { members }) => Math.max(max, members.length), 0),
     },
   };
 }

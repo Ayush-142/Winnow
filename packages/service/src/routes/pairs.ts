@@ -40,11 +40,13 @@ export function createPairsRouter(): Router {
           regions: pair.regions,
           a: {
             userRef: pair.a.userRef,
+            copies: pair.a.copies,
             language: snapA.language,
             source: decodeSource(snapA.source, snapA.sourceEncoding),
           },
           b: {
             userRef: pair.b.userRef,
+            copies: pair.b.copies,
             language: snapB.language,
             source: decodeSource(snapB.source, snapB.sourceEncoding),
           },

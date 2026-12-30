@@ -18,6 +18,7 @@ export function AnalysesTable({ analyses }: { analyses: AnalysisSummary[] }) {
           <th>Submissions</th>
           <th>Candidate pairs</th>
           <th>Flagged</th>
+          <th>Largest copy group</th>
           <th>Created</th>
         </tr>
       </thead>
@@ -36,6 +37,7 @@ export function AnalysesTable({ analyses }: { analyses: AnalysisSummary[] }) {
             <td>{a.stats.submissions}</td>
             <td>{a.stats.candidatePairs}</td>
             <td>{a.stats.flaggedPairs}</td>
+            <td>{a.stats.largestCopyGroup || '–'}</td>
             <td>{new Date(a.createdAt).toLocaleString()}</td>
           </tr>
         ))}
