@@ -1,4 +1,5 @@
 import { env } from '../config/env.js';
+import { OUTBOUND_TIMEOUT_MS } from '../lib/limits.js';
 import { logger } from '../lib/logger.js';
 
 /**
@@ -45,7 +46,10 @@ async function fetchPageWithRetry(contestId: string, problemId: string, cursor: 
   let lastErr: unknown;
   for (let attempt = 1; attempt <= MAX_PAGE_ATTEMPTS; attempt++) {
     try {
-      const res = await fetch(url, { headers: { 'X-Internal-Token': env.CODEARENA_SERVICE_TOKEN } });
+      const res = await fetch(url, {
+        headers: { 'X-Internal-Token': env.CODEARENA_SERVICE_TOKEN },
+        signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
+      });
       if (!res.ok) {
         throw new Error(`GET ${url.pathname} responded ${res.status}`);
       }

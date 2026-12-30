@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import type { HydratedDocument } from 'mongoose';
 import { env } from '../config/env.js';
+import { OUTBOUND_TIMEOUT_MS } from '../lib/limits.js';
 import { logger } from '../lib/logger.js';
 import { Pair } from '../models/Pair.js';
 import type { AnalysisDoc } from '../models/Analysis.js';
@@ -69,6 +70,7 @@ export async function deliverWebhook(analysis: HydratedDocument<AnalysisDoc>): P
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Nakalchi-Signature': signature },
         body,
+        signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
       });
 
       analysis.webhook.attempts = attempt;
