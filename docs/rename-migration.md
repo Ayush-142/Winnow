@@ -11,6 +11,10 @@ Commands assume the names in [deploy-runbook.md](deploy-runbook.md):
 `codearena-mongo-1`, `codearena-redis-1`, `codearena-caddy-1`, the network
 `codearena_codearena`, and the checkout in `~/Nakalchi`.
 
+**Merge first.** The VM pulls `master`, so `fix/detection-and-service-bugs` must
+be merged into `master` and pushed before step 4. Do it before step 1, so that
+the UI and API aren't down while you wait for it.
+
 **Pick a time when no contest is about to end.** CodeArena requests an analysis
 once, when a contest is finalized, and gives up after three attempts. A contest
 finalized while the API is down is never analysed.
@@ -31,7 +35,29 @@ docker exec codearena-redis-1 redis-cli ZCARD "Nakalchi::analyze:delayed"
 
 The double colon is right: the prefix itself ends in one. Continue when all
 four are `0`. (`Nakalchi::analyze:failed` may be non-zero; those jobs are
-finished, and their analyses are marked `failed` in MongoDB.)
+finished.)
+
+Then list the analyses that are still unfinished in MongoDB:
+
+```bash
+docker exec codearena-mongo-1 mongosh "mongodb://nakalchi_svc:<pass>@localhost:27017/Nakalchi?authSource=Nakalchi" --quiet --eval \
+  "db.analyses.find({ status: { \$in: ['queued', 'running'] } }, { status: 1, source: 1, 'contestRef.contestId': 1, createdAt: 1 }).sort({ createdAt: 1 }).forEach(a => print(a._id, a.status, a.source, a.contestRef?.contestId ?? '-', a.createdAt.toISOString()))"
+```
+
+It should print nothing. With the queue empty, anything it lists has lost its
+job, for example because the old worker was killed too often. **The new worker
+cannot recover these:** it looks for their jobs under the new queue prefix and
+finds none, so they would stay `queued` or `running` forever. Note the ids and
+contests, then end each one by hand:
+
+```bash
+docker exec codearena-mongo-1 mongosh "mongodb://nakalchi_svc:<pass>@localhost:27017/Nakalchi?authSource=Nakalchi" --quiet --eval \
+  "db.analyses.updateOne({ _id: ObjectId('<id>'), status: { \$in: ['queued', 'running'] } }, { \$set: { status: 'failed', error: 'abandoned before the Winnow migration', completedAt: new Date() } })"
+```
+
+If the analysis has a callback URL, the new worker sends its failure webhook,
+provided it is running within 24 hours. To get a result after
+all, request a new analysis once step 6 is done.
 
 ## 2. Back up MongoDB
 
@@ -59,12 +85,15 @@ docker ps -a --filter name=nakalchi          # must list nothing
 
 ## 4. Update the code
 
-Rename the repository on GitHub first (Settings → General → Repository name:
-`Winnow`). Then:
+The branch must be merged into `master` by now (see the top of this page);
+otherwise `git pull` brings nothing new. The repository is already called
+`Winnow` on GitHub, only this checkout still points to the old address.
 
 ```bash
 git remote set-url origin https://github.com/Ayush-142/Winnow.git
+git branch --show-current                    # must print master
 git pull --ff-only
+ls packages/service/src/queue/recovery.ts    # exists only if the merge is in
 cd ~ && mv Nakalchi Winnow && cd Winnow      # keeps the .env.production files
 ```
 
