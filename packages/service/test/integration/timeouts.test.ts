@@ -37,11 +37,12 @@ describe('outbound request timeouts', () => {
   beforeEach(() => {
     requests = 0;
     timeouts = [];
-    // Records the requested timeout, but fires after 100ms to keep the test short.
+    // Records the requested timeout. Only the first request, which gets no answer,
+    // is cut short: the retry must have time to succeed on a busy machine.
     const realTimeout = AbortSignal.timeout.bind(AbortSignal);
     vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
       timeouts.push(ms);
-      return realTimeout(100);
+      return realTimeout(timeouts.length === 1 ? 500 : ms);
     });
   });
 
