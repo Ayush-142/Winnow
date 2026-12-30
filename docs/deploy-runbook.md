@@ -253,6 +253,42 @@ $ docker exec nakalchi-nakalchi-worker-1 sh -c 'wget -qO- --timeout=5 http://api
 {"mongo":true,"redis":true,"worker":true}
 ```
 
+## 8a. Report UI login — PENDING (needed before the next deploy)
+
+The UI holds an API key on its server, so anyone who could open it could read
+every submission. It now requires HTTP Basic Auth on every page, and **in
+production answers 503 to everyone until both variables are set** — so set
+them before starting the new image:
+```bash
+cd ~/Nakalchi
+openssl rand -hex 24   # -> the password; keep it in your password manager
+$EDITOR packages/web/.env.production
+#   NAKALCHI_WEB_USERNAME=<choose one, no colon>
+#   NAKALCHI_WEB_PASSWORD=<generated>
+docker compose -f docker-compose.prod.yml build nakalchi-web
+docker compose -f docker-compose.prod.yml up -d nakalchi-web
+```
+Check all three cases:
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://nakalchi-ayush.duckdns.org/                      # 401
+curl -s -o /dev/null -w '%{http_code}\n' -u '<user>:wrong' https://nakalchi-ayush.duckdns.org/     # 401
+curl -s -o /dev/null -w '%{http_code}\n' -u '<user>:<password>' https://nakalchi-ayush.duckdns.org/ # 200
+```
+A 503 means a variable is missing in the container. `/api/*` is unaffected:
+Caddy sends it straight to the API, which has its own key. CodeArena admins
+who follow the deep link to a report will be asked for this login once.
+
+## 8b. Pair ranking backfill — PENDING (with the next service deploy)
+
+Pairs now store `maxSim`, which lists are sorted by. Older pairs lack it: they
+stay readable but sort last until this has run. Safe to repeat:
+```bash
+docker compose -f docker-compose.prod.yml exec nakalchi-worker \
+  node packages/service/dist/scripts/backfillMaxSim.js
+```
+The API and worker also replace the old `simAtoB` index with the new ones when
+they start (`syncIndexes()`).
+
 ## 9. Restart/rebuild the affected CodeArena containers — DONE
 
 ```bash

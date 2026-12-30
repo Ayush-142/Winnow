@@ -122,6 +122,8 @@ services:
     environment:
       NAKALCHI_API_BASE_URL: http://api:3000
       NAKALCHI_API_KEY: ${API_KEYS:-dev-local-api-key}
+      # NAKALCHI_WEB_USERNAME/NAKALCHI_WEB_PASSWORD are left out on purpose: `next dev`
+      # serves without a login while neither is set. Production refuses to.
     ports:
       - "3001:3000"
     depends_on:
