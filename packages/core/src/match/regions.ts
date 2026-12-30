@@ -1,5 +1,8 @@
 import type { Fingerprint, MatchRegion, Token } from '../types.js';
-import { fingerprintKey } from './index.js';
+import type { TokenSpans } from './spans.js';
+import { toTokenSpans } from './spans.js';
+import type { FingerprintTable } from './table.js';
+import { FingerprintTableBuilder, forEachSharedHash } from './table.js';
 
 const MAX_REGIONS_PER_PAIR = 200;
 
@@ -8,25 +11,12 @@ interface PositionPair {
   posB: number;
 }
 
-interface RawRegion {
+/** A region in fingerprint positions: first and last matching k-gram start on each side. */
+export interface TokenRegion {
   startA: number;
   endA: number;
   startB: number;
   endB: number;
-}
-
-function groupPositionsByHash(fingerprints: readonly Fingerprint[]): Map<string, number[]> {
-  const byHash = new Map<string, number[]>();
-  for (const f of fingerprints) {
-    const key = fingerprintKey(f.hash);
-    let positions = byHash.get(key);
-    if (!positions) {
-      positions = [];
-      byHash.set(key, positions);
-    }
-    positions.push(f.position);
-  }
-  return byHash;
 }
 
 /**
@@ -49,31 +39,19 @@ function groupPositionsByHash(fingerprints: readonly Fingerprint[]): Map<string,
  * A-position matching multiple B-positions from a repeated hash, which
  * the sort's tie-break on posB keeps in increasing order.
  */
-export function extractRegions(
-  fingerprintsA: readonly Fingerprint[],
-  fingerprintsB: readonly Fingerprint[],
-  tokensA: readonly Token[],
-  tokensB: readonly Token[],
-  k: number,
-  w: number,
-): { regions: MatchRegion[]; longestRegionTokens: number } {
-  const positionsByHashA = groupPositionsByHash(fingerprintsA);
-  const positionsByHashB = groupPositionsByHash(fingerprintsB);
-
+export function findTokenRegions(tableA: FingerprintTable, tableB: FingerprintTable, w: number): TokenRegion[] {
   const pairs: PositionPair[] = [];
-  for (const [key, positionsA] of positionsByHashA) {
-    const positionsB = positionsByHashB.get(key);
-    if (!positionsB) continue;
+  forEachSharedHash(tableA, tableB, (positionsA, positionsB) => {
     for (const posA of positionsA) {
       for (const posB of positionsB) {
         pairs.push({ posA, posB });
       }
     }
-  }
+  });
 
   pairs.sort((x, y) => x.posA - y.posA || x.posB - y.posB);
 
-  const rawRegions: RawRegion[] = [];
+  const rawRegions: TokenRegion[] = [];
   for (const { posA, posB } of pairs) {
     const current = rawRegions[rawRegions.length - 1];
     const bDelta = current ? posB - current.endB : NaN;
@@ -85,27 +63,46 @@ export function extractRegions(
     }
   }
 
-  let longestRegionTokens = 0;
-  const regions: MatchRegion[] = rawRegions.map(({ startA, endA, startB, endB }) => {
+  // endA - startA orders regions exactly as their token count does.
+  rawRegions.sort((x, y) => y.endA - y.startA - (x.endA - x.startA) || x.startA - y.startA);
+  return rawRegions.slice(0, MAX_REGIONS_PER_PAIR);
+}
+
+/** Maps token regions to one concrete pair of sources. Regions must be sorted longest first. */
+export function toMatchRegions(
+  tokenRegions: readonly TokenRegion[],
+  spansA: TokenSpans,
+  spansB: TokenSpans,
+  k: number,
+): { regions: MatchRegion[]; longestRegionTokens: number } {
+  const regions = tokenRegions.map(({ startA, endA, startB, endB }): MatchRegion => {
     const lastA = endA + k - 1;
     const lastB = endB + k - 1;
-    const tokenSpan = lastA - startA + 1;
-    longestRegionTokens = Math.max(longestRegionTokens, tokenSpan);
-
     return {
-      aStart: tokensA[startA]!.startByte,
-      aEnd: tokensA[lastA]!.endByte,
-      bStart: tokensB[startB]!.startByte,
-      bEnd: tokensB[lastB]!.endByte,
-      aLineStart: tokensA[startA]!.line,
-      aLineEnd: tokensA[lastA]!.line,
-      bLineStart: tokensB[startB]!.line,
-      bLineEnd: tokensB[lastB]!.line,
-      tokens: tokenSpan,
+      aStart: spansA.startByte[startA]!,
+      aEnd: spansA.endByte[lastA]!,
+      bStart: spansB.startByte[startB]!,
+      bEnd: spansB.endByte[lastB]!,
+      aLineStart: spansA.line[startA]!,
+      aLineEnd: spansA.line[lastA]!,
+      bLineStart: spansB.line[startB]!,
+      bLineEnd: spansB.line[lastB]!,
+      tokens: lastA - startA + 1,
     };
   });
+  return { regions, longestRegionTokens: regions[0]?.tokens ?? 0 };
+}
 
-  regions.sort((a, b) => b.tokens - a.tokens || a.aStart - b.aStart);
-
-  return { regions: regions.slice(0, MAX_REGIONS_PER_PAIR), longestRegionTokens };
+/** Convenience wrapper over findTokenRegions + toMatchRegions for a single pair. */
+export function extractRegions(
+  fingerprintsA: readonly Fingerprint[],
+  fingerprintsB: readonly Fingerprint[],
+  tokensA: readonly Token[],
+  tokensB: readonly Token[],
+  k: number,
+  w: number,
+): { regions: MatchRegion[]; longestRegionTokens: number } {
+  const tables = new FingerprintTableBuilder();
+  const tokenRegions = findTokenRegions(tables.build(fingerprintsA), tables.build(fingerprintsB), w);
+  return toMatchRegions(tokenRegions, toTokenSpans(tokensA), toTokenSpans(tokensB), k);
 }

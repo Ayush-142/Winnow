@@ -57,24 +57,32 @@ export const DEFAULT_MIN_SHARED_FINGERPRINTS = 5; // below this, a pair is never
 export const DEFAULT_FLAG_THRESHOLD = 0.35; // max(simAtoB, simBtoA) >= this -> flagged
 
 /**
- * Nakalchi-introduced parameter - NOT specified anywhere in
- * ARCHITECTURE.md (only named in prose: "posting
- * list length in [2, corpusCap]", with no default value given there).
+ * Nakalchi-introduced parameters - ARCHITECTURE.md only names a corpusCap in
+ * prose ("posting list length in [2, corpusCap]"), with no value.
  *
- * An absolute (not fractional) bound on how many distinct submissions may
- * share a single fingerprint before candidate generation, independent of
- * corpus size - basecodeMaxFreq alone doesn't bound this for large
- * corpora: at N=10,000, basecodeMaxFreq=0.5 alone still allows 5,000
- * distinct submissions to share one hash, contributing up to
- * ~1.25e7 pair-tallies from that single hash (m*(m-1)/2 with m=5,000).
- * corpusCap bounds that worst case regardless of N.
+ * A fingerprint held by more than corpusCap groups is dropped, which bounds
+ * the m*(m-1)/2 pair tallies one hash can cause. The default is
+ * max(DEFAULT_CORPUS_CAP, ceil(DEFAULT_CORPUS_CAP_FRACTION * groups)): a
+ * fixed cap alone gets stricter as the corpus grows, until it deletes a
+ * widely shared solution as if it were a template.
  *
- * Enforced via the exact same exclusion-set mechanism as base-code
- * filtering (match/basecode.ts) - a hash exceeding corpusCap is removed
- * from every submission's fingerprint set before indexing, not skipped
- * only at candidate-generation time. This keeps sharedFingerprints (the
- * numerator of simAtoB/simBtoA) and each submission's |FP| (the
- * denominator) always computed over the same filtered sets - skipping the
- * bucket only during candidate tallying would desync the two.
+ * Enforced through the same exclusion set as base-code filtering
+ * (match/basecode.ts), so the shared count and each submission's |FP| are
+ * always computed over the same filtered sets.
  */
 export const DEFAULT_CORPUS_CAP = 100;
+export const DEFAULT_CORPUS_CAP_FRACTION = 0.2;
+
+/**
+ * Below this many groups, "in more than half of the submissions" is no
+ * evidence of a template (2 of 2 copies are in 100%), so basecodeMaxFreq is
+ * not applied. Starter code is still subtracted.
+ */
+export const MIN_GROUPS_FOR_BASECODE_FREQ = 10;
+
+/**
+ * Groups of identical submissions up to this size are reported as every
+ * member pair. Larger ones report only member-to-representative pairs, so
+ * output grows linearly with the group instead of quadratically.
+ */
+export const MAX_FULLY_EXPANDED_GROUP = 100;

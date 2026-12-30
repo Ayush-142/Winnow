@@ -66,23 +66,37 @@ describe('base-code elimination mechanism (synthetic fixtures)', () => {
     expect(anyFalselyFlagged).toBe(true); // demonstrates the template alone can cause a false flag
   });
 
-  it('WITH elimination (defaults), zero genuine pairs flag while the planted pair still does', () => {
-    const result = analyzeCorpus(submissions, {
-      k: 5,
-      w: 2,
-      minSharedFingerprints: 1,
-      flagThreshold: 0.35,
-      // basecodeMaxFreq/corpusCap left at config.ts defaults (0.5 / 100) -
-      // the shared template appears in all 4 submissions (docFreq/N=1.0 > 0.5),
-      // so it's excluded automatically, no special-casing needed.
-    });
+  // Unlike the four fixtures above, these exist only to reach the 10 distinct
+  // submissions (genuineA and plagiarized normalize to the same stream, so count as one) below which basecodeMaxFreq is not applied. They open with a
+  // declaration like the others do, so that opening is part of the template.
+  const moreGenuine: SubmissionInput[] = [
+    '    int c = 0;\n    for (string s; getline(cin, s); ) puts(s.c_str() + c);',
+    '    int c = 2;\n    if (double r = 2.5; r > c) printf("%.2f", 3.14 * r * r);',
+    '    int c = 3;\n    do { cin.get(); } while (!cin.eof() && --c);',
+    '    int c = 4;\n    auto twice = [](long q) -> long { return q << 1; };\n    exit(twice(c));',
+    '    int c = 5;\n    switch (getchar()) { case 1: abort(); break; default: putchar(c); }',
+    '    int c = 6;\n    long long f[50] = {1, 1};\n    f[2] = f[1] + f[0];\n    assert(f[2] != c && f[1] == 1);',
+    '    int c = 7;\n    goto end;\n    end: throw c;',
+  ].map((body, i) => ({ id: `genuine${i + 4}`, language: 'cpp', source: wrap(body) }));
+
+  it.each([
+    // The template is in every submission (docFreq/N = 1.0 > 0.5), so it is
+    // excluded automatically once there are enough submissions to tell.
+    { name: 'by frequency, with 10 distinct submissions', corpus: [...submissions, ...moreGenuine], starterCode: undefined },
+    // Four submissions are too few for frequency to mean anything; the
+    // template has to be given as starter code instead.
+    {
+      name: 'as starter code, with 4 submissions',
+      corpus: submissions,
+      starterCode: [{ language: 'cpp' as const, source: wrap('    int n = 0;') }],
+    },
+  ])('WITH elimination ($name), zero genuine pairs flag while the planted pair still does', ({ corpus, starterCode }) => {
+    const result = analyzeCorpus(corpus, { k: 5, w: 2, minSharedFingerprints: 1, flagThreshold: 0.35, starterCode });
 
     const genuinePairs = result.pairs.filter((p) => p.a.startsWith('genuine') && p.b.startsWith('genuine'));
-    expect(genuinePairs.every((p) => !p.flagged)).toBe(true);
+    expect(genuinePairs.filter((p) => p.flagged)).toEqual([]);
 
-    const plagiarismPair = result.pairs.find(
-      (p) => (p.a === 'genuineA' && p.b === 'plagiarized') || (p.a === 'plagiarized' && p.b === 'genuineA'),
-    );
+    const plagiarismPair = result.pairs.find((p) => p.a === 'genuineA' && p.b === 'plagiarized');
     expect(plagiarismPair).toBeDefined();
     expect(plagiarismPair!.flagged).toBe(true);
   });

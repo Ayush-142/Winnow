@@ -22,6 +22,7 @@ export {
   DEFAULT_MIN_SHARED_FINGERPRINTS,
   DEFAULT_FLAG_THRESHOLD,
   DEFAULT_CORPUS_CAP,
+  DEFAULT_CORPUS_CAP_FRACTION,
 } from './config.js';
 export { fingerprint, analyzeCorpus } from './pipeline.js';
 export type { FingerprintParams, AnalyzeCorpusOptions } from './pipeline.js';

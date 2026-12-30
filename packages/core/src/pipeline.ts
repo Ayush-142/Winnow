@@ -6,17 +6,26 @@ import {
   DEFAULT_MIN_SHARED_FINGERPRINTS,
   DEFAULT_FLAG_THRESHOLD,
   DEFAULT_CORPUS_CAP,
+  DEFAULT_CORPUS_CAP_FRACTION,
+  MAX_FULLY_EXPANDED_GROUP,
+  MIN_GROUPS_FOR_BASECODE_FREQ,
 } from './config.js';
 import { tokenizeCpp } from './tokenize/cpp.js';
 import { tokenizePython } from './tokenize/python.js';
 import { internNorm } from './tokenize/normalize.js';
 import { computeKGramHashes } from './fingerprint/rollingHash.js';
 import { winnow } from './fingerprint/winnow.js';
-import { buildExclusionSet, filterFingerprints } from './match/basecode.js';
+import { buildExclusionSet, buildStarterCodeSet, filterFingerprints } from './match/basecode.js';
 import { buildInvertedIndex } from './match/index.js';
 import { generateCandidatePairs } from './match/candidates.js';
-import { scorePair } from './match/score.js';
-import { extractRegions } from './match/regions.js';
+import type { DirectionalScore } from './match/score.js';
+import { containment } from './match/score.js';
+import { FingerprintTableBuilder } from './match/table.js';
+import type { TokenRegion } from './match/regions.js';
+import { findTokenRegions, toMatchRegions } from './match/regions.js';
+import type { GroupMember, SubmissionGroup } from './match/groups.js';
+import { SubmissionGrouper } from './match/groups.js';
+import { toTokenSpans } from './match/spans.js';
 
 export interface FingerprintParams {
   /** Overrides config.ts's DEFAULT_K for this call only. */
@@ -25,14 +34,19 @@ export interface FingerprintParams {
   w?: number;
 }
 
+function tokenize(source: string, language: Language): Token[] {
+  return language === 'cpp' ? tokenizeCpp(source) : tokenizePython(source);
+}
+
+function tokenIdsOf(tokens: readonly Token[]): number[] {
+  return tokens.map((t) => internNorm(t.norm));
+}
+
 export function fingerprint(source: string, language: Language, params: FingerprintParams = {}): Fingerprint[] {
   const k = params.k ?? DEFAULT_K;
   const w = params.w ?? DEFAULT_W;
 
-  const tokens = language === 'cpp' ? tokenizeCpp(source) : tokenizePython(source);
-  const tokenIds = tokens.map((t) => internNorm(t.norm));
-
-  return winnow(computeKGramHashes(tokenIds, k), w);
+  return winnow(computeKGramHashes(tokenIdsOf(tokenize(source, language)), k), w);
 }
 
 export interface AnalyzeCorpusOptions {
@@ -41,81 +55,102 @@ export interface AnalyzeCorpusOptions {
   basecodeMaxFreq?: number;
   minSharedFingerprints?: number;
   flagThreshold?: number;
-  /** Nakalchi-introduced parameter, not from ARCHITECTURE.md - see config.ts's DEFAULT_CORPUS_CAP comment. */
+  /** Fixed cap, replacing the size-relative default - see config.ts's DEFAULT_CORPUS_CAP comment. */
   corpusCap?: number;
   /** Fingerprints subtracted outright, per ARCHITECTURE.md's base-code filter spec. */
   starterCode?: { language: Language; source: string }[];
 }
 
-interface Preprocessed {
-  id: string;
-  tokens: Token[];
-  fingerprints: Fingerprint[];
-}
-
-// Same tokenize -> intern -> hash -> winnow composition as fingerprint()
-// above, duplicated deliberately rather than extending fingerprint()'s
-// return shape - keeps tokenizer/fingerprinting behavior and API surface
-// completely untouched ("zero changes" option). Matching needs the
-// Token[] too (for region byte-offset mapping), which fingerprint()
-// doesn't expose.
-function preprocess(input: { language: Language; source: string }, k: number, w: number): { tokens: Token[]; fingerprints: Fingerprint[] } {
-  const tokens = input.language === 'cpp' ? tokenizeCpp(input.source) : tokenizePython(input.source);
-  const tokenIds = tokens.map((t) => internNorm(t.norm));
-  const fingerprints = winnow(computeKGramHashes(tokenIds, k), w);
-  return { tokens, fingerprints };
+/** Members to pair with other groups: all of a small group, only the representative of a large one. */
+function crossGroupMembers(group: SubmissionGroup): readonly GroupMember[] {
+  return group.members.length > MAX_FULLY_EXPANDED_GROUP ? group.members.slice(0, 1) : group.members;
 }
 
 /**
  * ARCHITECTURE.md §4's pipeline.ts: analyzeCorpus(submissions, opts) -> AnalysisResult.
  * Zero I/O - submissions/starterCode are raw strings the caller already
  * has in memory; core never reads files itself.
+ *
+ * Identical submissions (same language, same normalized token stream) are
+ * collapsed into a group first. Frequency filtering, indexing and scoring
+ * all work on groups, so a solution copied N times counts once and cannot
+ * look like a template. Pairs are expanded back to members at the end.
  */
 export function analyzeCorpus(submissions: SubmissionInput[], opts: AnalyzeCorpusOptions = {}): AnalysisResult {
   const k = opts.k ?? DEFAULT_K;
   const w = opts.w ?? DEFAULT_W;
-  const basecodeMaxFreq = opts.basecodeMaxFreq ?? DEFAULT_BASECODE_MAX_FREQ;
   const minSharedFingerprints = opts.minSharedFingerprints ?? DEFAULT_MIN_SHARED_FINGERPRINTS;
   const flagThreshold = opts.flagThreshold ?? DEFAULT_FLAG_THRESHOLD;
-  const corpusCap = opts.corpusCap ?? DEFAULT_CORPUS_CAP;
 
-  const preprocessed: Preprocessed[] = submissions.map((s) => ({ id: s.id, ...preprocess(s, k, w) }));
-  const preprocessedById = new Map(preprocessed.map((p) => [p.id, p]));
+  const grouper = new SubmissionGrouper();
+  for (const s of submissions) {
+    const tokens = tokenize(s.source, s.language);
+    const tokenIds = tokenIdsOf(tokens);
+    grouper.add(s.language, Uint16Array.from(tokenIds), { id: s.id, spans: toTokenSpans(tokens) }, () =>
+      winnow(computeKGramHashes(tokenIds, k), w),
+    );
+  }
+  const { groups } = grouper;
 
-  const starterCodeFingerprints = opts.starterCode?.map((sc) => preprocess(sc, k, w).fingerprints);
+  const basecodeMaxFreq =
+    groups.length < MIN_GROUPS_FOR_BASECODE_FREQ ? Infinity : (opts.basecodeMaxFreq ?? DEFAULT_BASECODE_MAX_FREQ);
+  const corpusCap =
+    opts.corpusCap ?? Math.max(DEFAULT_CORPUS_CAP, Math.ceil(DEFAULT_CORPUS_CAP_FRACTION * groups.length));
+  const starterCodeFingerprints = opts.starterCode?.map((sc) => fingerprint(sc.source, sc.language, { k, w }));
 
-  const fingerprintsBySubmission = new Map(preprocessed.map((p) => [p.id, p.fingerprints]));
-  const exclusion = buildExclusionSet(fingerprintsBySubmission, {
-    basecodeMaxFreq,
-    corpusCap,
-    starterCodeFingerprints,
-  });
-
-  const filteredById = new Map(preprocessed.map((p) => [p.id, filterFingerprints(p.fingerprints, exclusion)]));
-
-  const index = buildInvertedIndex(filteredById);
-  const candidates = generateCandidatePairs(index, minSharedFingerprints);
-
-  const pairs: PairScore[] = candidates.map((candidate) => {
-    const fpA = filteredById.get(candidate.a)!;
-    const fpB = filteredById.get(candidate.b)!;
-    const { simAtoB, simBtoA, sharedFingerprints } = scorePair(fpA, fpB);
-
-    const subA = preprocessedById.get(candidate.a)!;
-    const subB = preprocessedById.get(candidate.b)!;
-    const { regions, longestRegionTokens } = extractRegions(fpA, fpB, subA.tokens, subB.tokens, k, w);
-
-    return {
-      a: candidate.a,
-      b: candidate.b,
-      simAtoB,
-      simBtoA,
-      sharedFingerprints,
+  const pairs: PairScore[] = [];
+  const emit = (
+    a: GroupMember,
+    b: GroupMember,
+    score: DirectionalScore,
+    tokenRegions: readonly TokenRegion[],
+  ): void => {
+    const { regions, longestRegionTokens } = toMatchRegions(tokenRegions, a.spans, b.spans, k);
+    pairs.push({
+      a: a.id,
+      b: b.id,
+      ...score,
       longestRegionTokens,
-      flagged: Math.max(simAtoB, simBtoA) >= flagThreshold,
+      flagged: Math.max(score.simAtoB, score.simBtoA) >= flagThreshold,
       regions,
-    };
-  });
+    });
+  };
+
+  // Within a group: identical by construction, so scored on everything except
+  // starter code. Frequency filtering would only hide how alike they are.
+  const tables = new FingerprintTableBuilder();
+  const starterCode = buildStarterCodeSet(starterCodeFingerprints);
+  for (const { members, fingerprints } of groups) {
+    if (members.length < 2) continue;
+    const own = tables.build(filterFingerprints(fingerprints, starterCode));
+    if (own.distinct === 0 || own.distinct < minSharedFingerprints) continue;
+    const score = containment(own.distinct, own.distinct, own.distinct);
+
+    const tokenRegions = findTokenRegions(own, own, w);
+    const firsts = members.length > MAX_FULLY_EXPANDED_GROUP ? 1 : members.length - 1;
+    for (let i = 0; i < firsts; i++) {
+      for (let j = i + 1; j < members.length; j++) emit(members[i]!, members[j]!, score, tokenRegions);
+    }
+  }
+
+  // Across groups: index-driven, one representative per group.
+  const groupById = new Map(groups.map((g) => [g.members[0]!.id, g]));
+  const fingerprintsByGroup = new Map(groups.map((g) => [g.members[0]!.id, g.fingerprints]));
+  const exclusion = buildExclusionSet(fingerprintsByGroup, { basecodeMaxFreq, corpusCap, starterCodeFingerprints });
+  const filteredByGroup = new Map(
+    [...fingerprintsByGroup].map(([id, fingerprints]) => [id, filterFingerprints(fingerprints, exclusion)]),
+  );
+  const tableByGroup = new Map([...filteredByGroup].map(([id, fingerprints]) => [id, tables.build(fingerprints)]));
+
+  for (const candidate of generateCandidatePairs(buildInvertedIndex(filteredByGroup), minSharedFingerprints)) {
+    const tableA = tableByGroup.get(candidate.a)!;
+    const tableB = tableByGroup.get(candidate.b)!;
+    const score = containment(candidate.sharedFingerprints, tableA.distinct, tableB.distinct);
+    const tokenRegions = findTokenRegions(tableA, tableB, w);
+    for (const a of crossGroupMembers(groupById.get(candidate.a)!)) {
+      for (const b of crossGroupMembers(groupById.get(candidate.b)!)) emit(a, b, score, tokenRegions);
+    }
+  }
 
   const n = submissions.length;
   return {
