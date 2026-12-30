@@ -4,7 +4,7 @@ import type { Queue } from 'bullmq';
 import { DEFAULT_K, DEFAULT_W, DEFAULT_BASECODE_MAX_FREQ, DEFAULT_FLAG_THRESHOLD } from '@nakalchi/core';
 import { Analysis } from '../models/Analysis.js';
 import { SubmissionSnapshot } from '../models/SubmissionSnapshot.js';
-import { Pair } from '../models/Pair.js';
+import { Pair, maxSimOf } from '../models/Pair.js';
 import { encodeSource } from '../lib/gzip.js';
 import { ApiError } from '../lib/errors.js';
 import {
@@ -312,16 +312,16 @@ export function createAnalysesRouter(queue: Queue<AnalyzeJobData>): Router {
         // single bounded resource fetch). This is the actual answer to
         // "how are large report payloads paginated or truncated."
         const rows = await Pair.find(filter, { regions: 0 })
-          .sort({ simAtoB: -1, _id: 1 })
+          .sort({ maxSim: -1, _id: 1 })
           .limit(pageSize + 1)
           .lean();
 
         const hasMore = rows.length > pageSize;
         const page = hasMore ? rows.slice(0, pageSize) : rows;
+        const last = page.at(-1);
+        // The stored value, not maxSimOf(): the cursor has to match what Mongo sorted by.
         const nextCursor =
-          hasMore && page.length > 0
-            ? encodeCursor({ simAtoB: page[page.length - 1]!.simAtoB, id: String(page[page.length - 1]!._id) })
-            : null;
+          hasMore && last ? encodeCursor({ maxSim: last.maxSim ?? null, id: String(last._id) }) : null;
 
         res.json({
           pairs: page.map((p) => ({
@@ -330,6 +330,7 @@ export function createAnalysesRouter(queue: Queue<AnalyzeJobData>): Router {
             b: p.b,
             simAtoB: p.simAtoB,
             simBtoA: p.simBtoA,
+            maxSim: maxSimOf(p),
             sharedFingerprints: p.sharedFingerprints,
             longestRegionTokens: p.longestRegionTokens,
             flagged: p.flagged,

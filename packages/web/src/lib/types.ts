@@ -56,6 +56,8 @@ export interface PairListItem {
   b: PairSideRef;
   simAtoB: number;
   simBtoA: number;
+  /** max(simAtoB, simBtoA): what lists are sorted by and flagging is decided on. */
+  maxSim: number;
   sharedFingerprints: number;
   longestRegionTokens: number;
   flagged: boolean;
@@ -79,6 +81,8 @@ export interface PairDetail {
   problemRef: string;
   simAtoB: number;
   simBtoA: number;
+  /** max(simAtoB, simBtoA): what lists are sorted by and flagging is decided on. */
+  maxSim: number;
   sharedFingerprints: number;
   longestRegionTokens: number;
   flagged: boolean;

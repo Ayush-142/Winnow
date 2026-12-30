@@ -31,6 +31,10 @@ const pairSchema = new Schema({
   b: { type: sideRefSchema, required: true },
   simAtoB: { type: Number, required: true },
   simBtoA: { type: Number, required: true },
+  // max(simAtoB, simBtoA): what `flagged` is decided on, stored so it can be
+  // sorted by. Absent on pairs from before it was added, until
+  // scripts/backfillMaxSim.ts has run - read it through maxSimOf().
+  maxSim: { type: Number, required: true },
   sharedFingerprints: { type: Number, required: true },
   longestRegionTokens: { type: Number, required: true },
   flagged: { type: Boolean, required: true },
@@ -39,11 +43,15 @@ const pairSchema = new Schema({
   regions: { type: [regionSchema], required: true, default: [] },
 });
 
-// Exact match to §4.1: { analysisId: 1, flagged: 1, simAtoB: -1 }. Query
-// pattern: GET /analyses/:id/pairs?flaggedOnly=&sort= is a direct prefix
-// match on this compound index.
-pairSchema.index({ analysisId: 1, flagged: 1, simAtoB: -1 });
+// GET /analyses/:id/pairs, with and without flaggedOnly, sorted by
+// (maxSim desc, _id asc). The second also serves the webhook's topSimilarity.
+pairSchema.index({ analysisId: 1, flagged: 1, maxSim: -1, _id: 1 });
+pairSchema.index({ analysisId: 1, maxSim: -1, _id: 1 });
 
 export type PairDoc = InferSchemaType<typeof pairSchema>;
 
 export const Pair = model('Pair', pairSchema, 'pairs');
+
+export function maxSimOf(pair: { maxSim?: number; simAtoB: number; simBtoA: number }): number {
+  return pair.maxSim ?? Math.max(pair.simAtoB, pair.simBtoA);
+}

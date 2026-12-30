@@ -189,6 +189,7 @@ export async function processAnalyzeJob(job: Job<AnalyzeJobData>): Promise<void>
           b: { snapshotId: new mongoose.Types.ObjectId(p.b), userRef: snapshotMeta.get(p.b)!.userRef },
           simAtoB: p.simAtoB,
           simBtoA: p.simBtoA,
+          maxSim: Math.max(p.simAtoB, p.simBtoA),
           sharedFingerprints: p.sharedFingerprints,
           longestRegionTokens: p.longestRegionTokens,
           flagged: p.flagged,

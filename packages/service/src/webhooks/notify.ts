@@ -13,9 +13,15 @@ function sign(body: string): string {
 }
 
 async function computeTopSimilarity(analysisId: unknown): Promise<number> {
-  const top = await Pair.findOne({ analysisId }).sort({ simAtoB: -1 }).lean();
+  const top = await Pair.findOne({ analysisId }).sort({ maxSim: -1 }).lean();
   if (!top) return 0;
-  return Math.max(top.simAtoB, top.simBtoA);
+  if (typeof top.maxSim === 'number') return top.maxSim;
+  // Re-delivery for an analysis from before maxSim was stored: nothing to sort by.
+  const [computed] = await Pair.aggregate<{ top: number }>([
+    { $match: { analysisId: top.analysisId } },
+    { $group: { _id: null, top: { $max: { $max: ['$simAtoB', '$simBtoA'] } } } },
+  ]);
+  return computed?.top ?? 0;
 }
 
 function buildPayload(

@@ -1,5 +1,5 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import { Pair } from '../models/Pair.js';
+import { Pair, maxSimOf } from '../models/Pair.js';
 import { SubmissionSnapshot } from '../models/SubmissionSnapshot.js';
 import { decodeSource } from '../lib/gzip.js';
 import { ApiError } from '../lib/errors.js';
@@ -33,6 +33,7 @@ export function createPairsRouter(): Router {
           problemRef: pair.problemRef,
           simAtoB: pair.simAtoB,
           simBtoA: pair.simBtoA,
+          maxSim: maxSimOf(pair),
           sharedFingerprints: pair.sharedFingerprints,
           longestRegionTokens: pair.longestRegionTokens,
           flagged: pair.flagged,
