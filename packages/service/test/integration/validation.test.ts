@@ -3,6 +3,7 @@ import request from 'supertest';
 import { startTestHarness, clearDatabase, type TestHarness } from './testHarness.js';
 import { Analysis } from '../../src/models/Analysis.js';
 import { SubmissionSnapshot } from '../../src/models/SubmissionSnapshot.js';
+import { MAX_CORPUS_SIZE } from '../../src/lib/limits.js';
 
 // testHarness starts a real BullMQ worker, which will pick up the pull-mode
 // job enqueued below in the background regardless of what this test file
@@ -45,8 +46,9 @@ describe('POST /analyses validation', () => {
     expect(res.body.error.code).toBe('validation_error');
   });
 
-  it('rejects a corpus over the 5,000-submission cap', async () => {
-    const submissions = Array.from({ length: 5001 }, (_, i) => ({ ...validSubmission, externalId: `e${i}` }));
+  it('rejects a corpus over the 1,250-submission cap', async () => {
+    expect(MAX_CORPUS_SIZE).toBe(1250); // measured, see docs/benchmarks.md - re-measure before raising it
+    const submissions = Array.from({ length: 1251 }, (_, i) => ({ ...validSubmission, externalId: `e${i}` }));
     const res = await request(harness.app)
       .post('/api/v1/analyses')
       .set('X-Api-Key', 'test-api-key')

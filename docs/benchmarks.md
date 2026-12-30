@@ -134,6 +134,45 @@ value here: algorithm parameters are frozen per ARCHITECTURE.md's working
 instructions, and this section documents the tradeoff for the record, not
 a bug to fix right now.
 
+## Worker capacity (sets `MAX_CORPUS_SIZE`)
+
+How large one analysis may be, measured through the real worker: the
+production image, a hard 577 MB limit without swap (`docker-compose.prod.yml`'s
+`mem_limit`), a fresh container per run, MongoDB and Redis in their own
+containers. Machine: AMD Ryzen 5 7530U with Radeon Graphics, Docker Desktop on Windows,
+2026-12-30. Budget: at least 20% of memory free (peak ≤ 461 MB), and under
+15s in the synchronous core call, because that blocks renewal of BullMQ's 30s
+job lock.
+
+| submissions | runs | pairs stored | peak RSS | core time | whole job | within budget |
+|---|---|---|---|---|---|---|
+| 1,000 | 1 | 36,366 | 286 MB | 7.2s | 15s | yes |
+| **1,250** | 3 | 58,414 | 345–353 MB | 5.8–10.0s | 19–27s | **yes** |
+| 1,500 | 3 | 87,550 | 370–393 MB | 11.8–20.1s | 30–43s | no, too slow |
+| 1,750 | 1 | 116,543 | 396 MB | 16.3s | 42s | no, too slow |
+| 2,000 | 1 | 150,623 | 425 MB | 21.4s | 44s | no, too slow |
+
+The spread between identical runs comes from the machine: an 8 GB laptop in
+use, short on memory. The limit is the largest size that stayed within budget
+on every run.
+
+So `MAX_CORPUS_SIZE` is **1,250** (was 5,000, never measured). Time is the
+limit, not memory, and it has not been measured on the deployment VM: check
+the `coreMs` field in the worker's `matched` log line there.
+
+The corpus is `bench/syntheticCorpus.ts` at ~200 lines per file. The limit
+counts submissions, so files near the 256 KB per-file limit cost far more.
+Many mid-sized groups of near-identical copies are the other expensive case:
+groups of up to 100 are paired member by member, also with each other. With
+core alone in a 336 MB heap (Node's default in this container), 1,250
+submissions containing 8 such groups of 100 gave 398,825 pairs and passed; 12
+groups ran out of memory.
+
+To repeat: start `docker compose`'s mongo and redis, run the worker image with
+`--memory 577m --memory-swap 577m`, then
+`npx tsx packages/service/bench/worker-capacity.ts <n>` with the same
+`MONGO_URI`/`REDIS_URL`. Peak RSS is `VmHWM` in the worker's `/proc/1/status`.
+
 ## Inverted index key representation (`bench/index-key.bench.ts`)
 
 500,000 postings across 50,000 distinct hash buckets, comparing a

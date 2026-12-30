@@ -11,9 +11,17 @@ export interface TokenSpans {
 }
 
 export function toTokenSpans(tokens: readonly Token[]): TokenSpans {
-  return {
-    startByte: Uint32Array.from(tokens, (t) => t.startByte),
-    endByte: Uint32Array.from(tokens, (t) => t.endByte),
-    line: Uint32Array.from(tokens, (t) => t.line),
+  // Plain loop: Uint32Array.from with a mapper was the largest single cost in the pipeline.
+  const spans = {
+    startByte: new Uint32Array(tokens.length),
+    endByte: new Uint32Array(tokens.length),
+    line: new Uint32Array(tokens.length),
   };
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i]!;
+    spans.startByte[i] = t.startByte;
+    spans.endByte[i] = t.endByte;
+    spans.line[i] = t.line;
+  }
+  return spans;
 }

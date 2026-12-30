@@ -17,12 +17,8 @@
 # CodeArena's compose file and re-verified live via `docker network inspect`
 # before this was deployed (see docs/deploy-runbook.md) - not assumed.
 #
-# mem_limit values below are PROVISIONAL. `nakalchi-worker`'s in particular
-# is a placeholder pending docs/benchmarks.md's in-situ VM number (bench runs
-# unconstrained on the VM host, not inside this container - see
-# docs/benchmarks.md's "Memory headroom decision rule" section for why, and
-# for the actual measured value once it exists). Do not treat the number
-# below as final.
+# mem_limit values are sized for this small shared VM; the worker's is the one
+# that matters under load (see its comment below).
 #
 # Log rotation: CodeArena's own docker-compose.prod.yml has none (a real gap,
 # not mirrored here) - every service below gets an explicit bounded
@@ -59,13 +55,9 @@ services:
       dockerfile: packages/service/Dockerfile
     command: ["node", "packages/service/dist/queue/analysisWorker.js"]
     restart: unless-stopped
-    # FINAL - derived from the real in-situ VM bench (docs/benchmarks.md's
-    # "In-situ (Azure VM)" section, both CodeArena's and Nakalchi's stacks
-    # resident and idle): peak RSS at n=1000 was 443.82MB (cross-checked via
-    # /usr/bin/time -v against the bench script's own 443.6MB self-report -
-    # they agree). mem_limit = ceil(443.82 x 1.3) = 577m, per the decision
-    # rule fixed in plan review. Well under the ~700m fallback threshold, so
-    # no corpus-size cap was needed for this VM.
+    # The worker's corpus limit (MAX_CORPUS_SIZE in packages/service/src/lib/limits.ts)
+    # was measured against exactly this value - see docs/benchmarks.md's
+    # "Worker capacity". Change them together.
     mem_limit: 577m
     networks: [codearena]
     env_file:

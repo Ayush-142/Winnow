@@ -51,8 +51,8 @@ export const env = loadEnv();
  * not a secret or a per-deployment value. Bounds Express's raw body
  * parser (see app.ts): a generously-large round number, not derived from
  * a hard requirement, well under the pathological theoretical max for the
- * documented per-submission (256KB) / corpus (5,000) caps enforced at the
- * application level in routes/analyses.ts (5,000 * 256KB ~= 1.28GB) - a
+ * documented per-submission (256KB) / corpus (1,250) caps enforced at the
+ * application level in routes/analyses.ts (1,250 * 256KB ~= 320MB) - a
  * request this large is rejected here, before JSON parsing even starts.
  */
 export const MAX_BODY_SIZE_BYTES = 50 * 1024 * 1024; // 50MB

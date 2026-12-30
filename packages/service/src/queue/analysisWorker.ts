@@ -3,7 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { Worker, UnrecoverableError, type Job } from 'bullmq';
 import mongoose, { type HydratedDocument } from 'mongoose';
 import type { Logger } from 'pino';
-import type { AnalysisResult, Language, SubmissionInput } from '@nakalchi/core';
+import type { AnalysisResult, Language, PairScore, SubmissionInput } from '@nakalchi/core';
 import { analyzeCorpus, fingerprint, tokenizeCpp, tokenizePython } from '@nakalchi/core';
 import { env } from '../config/env.js';
 import { logger } from '../lib/logger.js';
@@ -19,6 +19,9 @@ import { ANALYZE_QUEUE_NAME, createRedisConnection, type AnalyzeJobData } from '
 
 /** Nakalchi-introduced constant: progress-reporting granularity during the per-submission metadata pass (§5 item 4). */
 const PROGRESS_UPDATE_EVERY_N_SUBMISSIONS = 25;
+
+/** Pairs are converted and written this many at a time, so memory doesn't scale with a second copy of all of them. */
+const PAIR_INSERT_BATCH = 1000;
 
 /**
  * Pull mode: fetches submissions from CodeArena and stores them as
@@ -162,7 +165,12 @@ export async function processAnalyzeJob(job: Job<AnalyzeJobData>): Promise<void>
 
     const snapshotMeta = new Map(snapshots.map((s) => [s._id.toString(), { userRef: s.userRef }]));
 
-    const allPairDocs: unknown[] = [];
+    // Clears whatever a previous, interrupted attempt stored. Status only
+    // becomes 'completed' after every pair is in, so this is restart-safe
+    // without a Mongo transaction (the single-node mongo:7.0 container isn't
+    // a replica set anyway).
+    await Pair.deleteMany({ analysisId: analysis._id });
+
     let candidatePairsTotal = 0;
     let flaggedTotal = 0;
     let partitionsDone = 0;
@@ -175,6 +183,7 @@ export async function processAnalyzeJob(job: Job<AnalyzeJobData>): Promise<void>
         source: decodedSources.get(s._id.toString())!,
       }));
 
+      const coreStartedAt = performance.now();
       const result: AnalysisResult = analyzeCorpus(submissionInputs, {
         k: analysis.params.k,
         w: analysis.params.w,
@@ -189,20 +198,26 @@ export async function processAnalyzeJob(job: Job<AnalyzeJobData>): Promise<void>
           .map((s) => ({ language: s.language as Language, source: s.source })),
       });
 
-      for (const p of result.pairs) {
-        allPairDocs.push({
-          analysisId: analysis._id,
-          problemRef,
-          a: { snapshotId: new mongoose.Types.ObjectId(p.a), userRef: snapshotMeta.get(p.a)!.userRef },
-          b: { snapshotId: new mongoose.Types.ObjectId(p.b), userRef: snapshotMeta.get(p.b)!.userRef },
-          simAtoB: p.simAtoB,
-          simBtoA: p.simBtoA,
-          maxSim: Math.max(p.simAtoB, p.simBtoA),
-          sharedFingerprints: p.sharedFingerprints,
-          longestRegionTokens: p.longestRegionTokens,
-          flagged: p.flagged,
-          regions: p.regions,
-        });
+      // Synchronous, so it blocks BullMQ's lock renewal: must stay well under the 30s lock (see MAX_CORPUS_SIZE).
+      const coreMs = Math.round(performance.now() - coreStartedAt);
+      log.info({ problemRef, language, submissions: partition.length, pairs: result.pairs.length, coreMs }, 'matched');
+
+      const toPairDoc = (p: PairScore) => ({
+        analysisId: analysis._id,
+        problemRef,
+        a: { snapshotId: new mongoose.Types.ObjectId(p.a), userRef: snapshotMeta.get(p.a)!.userRef },
+        b: { snapshotId: new mongoose.Types.ObjectId(p.b), userRef: snapshotMeta.get(p.b)!.userRef },
+        simAtoB: p.simAtoB,
+        simBtoA: p.simBtoA,
+        maxSim: Math.max(p.simAtoB, p.simBtoA),
+        sharedFingerprints: p.sharedFingerprints,
+        longestRegionTokens: p.longestRegionTokens,
+        flagged: p.flagged,
+        regions: p.regions,
+      });
+      for (let i = 0; i < result.pairs.length; i += PAIR_INSERT_BATCH) {
+        // lean: these come straight from core, so skip building a Mongoose document for each.
+        await Pair.insertMany(result.pairs.slice(i, i + PAIR_INSERT_BATCH).map(toPairDoc), { lean: true });
       }
       candidatePairsTotal += result.stats.candidatePairs;
       flaggedTotal += result.pairs.filter((p) => p.flagged).length;
@@ -218,14 +233,7 @@ export async function processAnalyzeJob(job: Job<AnalyzeJobData>): Promise<void>
     }
 
     // --- Stage 3: finalize ---
-    // Delete-then-insert (full replace, not incremental), then flip
-    // status LAST - restart-safe without needing a Mongo transaction (the
-    // single-node mongo:7.0 container isn't a replica set anyway).
-    await Pair.deleteMany({ analysisId: analysis._id });
-    if (allPairDocs.length > 0) {
-      await Pair.insertMany(allPairDocs);
-    }
-
+    // All pairs are stored by now; flip the status last.
     const wallMs = Math.round(performance.now() - startedAt);
 
     analysis.status = 'completed';
