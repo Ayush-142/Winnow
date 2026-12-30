@@ -1,110 +1,61 @@
 /**
- * ARCHITECTURE.md's synthetic corpus generator
- * (parameterized: n submissions, plagiarism rate, template share); record
- * wall time and peak RSS for n in {100, 500, 1000}. This is explicitly a
- * PERFORMANCE-measurement generator, not a substitute for the accuracy
- * test, which needs real independently-authored solutions.
+ * ARCHITECTURE.md's synthetic corpus performance bench: wall time, RSS and
+ * pair counts for n in {100, 500, 1000}, plus the 60s acceptance gate at
+ * n=1,000. The corpus is seeded, so counts are identical on every run; only
+ * time and memory depend on the machine.
  *
- * Also checks the acceptance gate: 1,000-submission analysis
- * < 60s end-to-end, single-threaded.
+ * "Planted" pairs are submissions generated from the same body. Finding all
+ * of them is a sanity check, not an accuracy claim. The remaining flagged
+ * pairs come from the generator's six statement shapes, which make unrelated
+ * bodies share long runs.
  *
- * RSS caveat: process.memoryUsage().rss is sampled only after each run
- * completes (a proxy for "peak so far" across the 3 successive,
- * memory-monotonic runs in this one process), not a true continuously-
- * sampled peak - good enough for a sanity-check bench, not a precision
- * profiling tool.
+ * RSS is the process's peak so far, across all sizes up to and including
+ * this one.
  */
+import { cpus } from 'node:os';
 import { analyzeCorpus } from '../src/pipeline.js';
-import type { SubmissionInput } from '../src/types.js';
+import { generateCorpus } from './syntheticCorpus.js';
 
-const TEMPLATE_LINES = [
-  '#include <bits/stdc++.h>',
-  'using namespace std;',
-  'int main() {',
-  'ios::sync_with_stdio(false);',
-  'cin.tie(nullptr);',
-];
-
-// Different statement SHAPES (not just different numeric literals) -
-// numbers normalize to NUM regardless of value, so varying only numbers
-// (an earlier version of this generator's bug) makes every submission's
-// body normalize to the identical repetitive pattern, which the base-code
-// filter then (correctly) treats as 100% template, leaving nothing left
-// to match on. Varying which shape gets picked per line, deterministically
-// from `seed`, makes different seeds produce genuinely different
-// normalized token sequences, while the same seed reproduces the same
-// sequence exactly (a genuine synthetic "duplicate").
-const STATEMENT_SHAPES: ((i: number, a: number, b: number) => string)[] = [
-  (i, a, b) => `    int x${i} = ${a} + ${b} * ${i};`,
-  (i, a, b) => `    int x${i} = ${a} - ${b};`,
-  (i, a, b) => `    if (x${i} > ${a}) { x${i} = ${b}; }`,
-  (i, a) => `    for (int j = 0; j < ${a}; j++) { x${i} += j; }`,
-  (i, a, b) => `    x${i} = (${a} * ${b}) % 7;`,
-  (i, a) => `    while (x${i} < ${a}) { x${i}++; }`,
-];
-
-function generateBody(seed: number, lineCount: number): string[] {
-  let state = seed || 1;
-  const nextRand = (): number => {
-    state = (state * 1_103_515_245 + 12_345) & 0x7fffffff;
-    return state;
-  };
-
-  return Array.from({ length: lineCount }, (_, i) => {
-    const shape = STATEMENT_SHAPES[nextRand() % STATEMENT_SHAPES.length]!;
-    const a = nextRand() % 97;
-    const b = nextRand() % 53;
-    return shape(i, a, b);
-  });
+interface Row {
+  n: number;
+  seconds: number;
+  peakRssMB: number;
+  candidatePairs: number;
+  fullPairCount: number;
+  planted: number;
+  plantedCaught: number;
+  flagged: number;
 }
 
-function generateSubmissionSource(bodySeed: number, templateShare: number, totalLines = 200): string {
-  const templateLineCount = Math.round(totalLines * templateShare);
-  const bodyLineCount = totalLines - templateLineCount;
-  const templateBlock = Array.from(
-    { length: templateLineCount },
-    (_, i) => TEMPLATE_LINES[i % TEMPLATE_LINES.length]!,
-  );
-  const body = generateBody(bodySeed, bodyLineCount);
-  return [...templateBlock, ...body, '    return 0;', '}'].join('\n');
-}
-
-function generateCorpus(n: number, plagiarismRate: number, templateShare: number): SubmissionInput[] {
-  const bodySeeds: number[] = [];
-  const submissions: SubmissionInput[] = [];
-
-  for (let i = 0; i < n; i++) {
-    const isPlagiarized = i > 0 && Math.random() < plagiarismRate;
-    const bodySeed = isPlagiarized ? bodySeeds[Math.floor(Math.random() * bodySeeds.length)]! : i + 1;
-    bodySeeds.push(bodySeed);
-    submissions.push({ id: `s${i}`, language: 'cpp', source: generateSubmissionSource(bodySeed, templateShare) });
-  }
-
-  return submissions;
-}
-
-function bench(n: number): { n: number; elapsedMs: number; rssMB: number; candidatePairs: number; flagged: number } {
-  const submissions = generateCorpus(n, 0.05, 0.3); // 5% plagiarism rate, 30% template share
+function bench(n: number): Row {
+  const { submissions, plantedPairs } = generateCorpus(n); // 5% plagiarism rate, 30% template share
 
   const start = performance.now();
-  const result = analyzeCorpus(submissions);
-  const elapsedMs = performance.now() - start;
-  const rssMB = process.memoryUsage().rss / (1024 * 1024);
+  const { pairs, stats } = analyzeCorpus(submissions);
+  const seconds = (performance.now() - start) / 1000;
 
-  console.log(
-    `n=${n}: ${elapsedMs.toFixed(1)} ms (${(elapsedMs / 1000).toFixed(2)}s), RSS ${rssMB.toFixed(1)} MB, ` +
-      `candidatePairs=${result.stats.candidatePairs}, fullPairCount=${result.stats.fullPairCount}, ` +
-      `flagged=${result.pairs.filter((p) => p.flagged).length}`,
-  );
-
-  return { n, elapsedMs, rssMB, candidatePairs: result.stats.candidatePairs, flagged: result.pairs.filter((p) => p.flagged).length };
+  const key = (a: string, b: string): string => [a, b].sort().join('~');
+  const flagged = new Set(pairs.filter((p) => p.flagged).map((p) => key(p.a, p.b)));
+  return {
+    n,
+    seconds: Number(seconds.toFixed(2)),
+    peakRssMB: Math.round(process.resourceUsage().maxRSS / 1024),
+    candidatePairs: stats.candidatePairs,
+    fullPairCount: stats.fullPairCount,
+    planted: plantedPairs.length,
+    plantedCaught: plantedPairs.filter(([a, b]) => flagged.has(key(a, b))).length,
+    flagged: flagged.size,
+  };
 }
 
-const results = [100, 500, 1000].map(bench);
+const rows = [100, 500, 1000].map(bench);
+console.log(`${cpus()[0]?.model.trim()}, ${process.platform}, Node ${process.version}`);
+console.table(rows);
 
-const at1000 = results.find((r) => r.n === 1000)!;
-console.log(
-  at1000.elapsedMs < 60_000
-    ? `\nPASS: 1,000-submission analysis (${(at1000.elapsedMs / 1000).toFixed(2)}s) is under the 60s acceptance gate.`
-    : `\nFAIL: 1,000-submission analysis (${(at1000.elapsedMs / 1000).toFixed(2)}s) exceeds the 60s acceptance gate.`,
-);
+const at1000 = rows.at(-1)!;
+const failures = [
+  at1000.seconds >= 60 && `n=1,000 took ${at1000.seconds}s, over the 60s gate`,
+  at1000.plantedCaught !== at1000.planted && `n=1,000 caught ${at1000.plantedCaught} of ${at1000.planted} planted pairs`,
+].filter(Boolean);
+console.log(failures.length === 0 ? 'PASS: planted recall 100% and under 60s at n=1,000' : `FAIL: ${failures.join('; ')}`);
+process.exitCode = failures.length === 0 ? 0 : 1;

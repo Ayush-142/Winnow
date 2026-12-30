@@ -145,9 +145,7 @@ $ cat /proc/sys/vm/swappiness
 ```
 Logged as an environment-drift entry in `BUGLOG.md` (2026-07-19, "VM deploy").
 
-**Does not change §3's `nakalchi-worker` `mem_limit` decision rule** —
-`ceil(measured RSS x 1.3)`, corpus-cap fallback if that exceeds ~700m,
-unchanged. Restored swap just makes the "relies on swap" fallback wording
+Restored swap just makes the "relies on swap" fallback wording
 literally true if it ends up used, not license for a tighter limit.
 
 ---
@@ -393,38 +391,17 @@ $ ls -la ~/duckdns/duck.sh
 -rwx------ 1 Ayush Ayush 165 ...  duck.sh
 ```
 
-## 11. In-situ bench — DONE
+## 11. In-situ bench — NEEDS A RERUN
 
-```
-$ node --version
-v24.18.0   # nvm-installed, matches .nvmrc=24
-$ npm ci    # 16s, in ~/Nakalchi
-$ /usr/bin/time -v npx tsx packages/core/bench/corpus.bench.ts
-```
-Run with all 10 containers (7 CodeArena + 3 Nakalchi) resident and idle —
-real output, full numbers and the `mem_limit`/`worker_threads` decisions
-derived from it: `docs/benchmarks.md`'s "In-situ (Azure VM)" section.
-Headline: n=1,000 in 1.42s (~42x under the 60s gate, `worker_threads` not
-triggered); peak RSS 443.82MB cross-checked via `/usr/bin/time -v` against
-the script's own 443.6MB self-report.
-
-**`nakalchi-worker`'s `mem_limit` updated to `577m`** (`ceil(443.82 ×
-1.3)`) in `docker-compose.prod.yml`. Edited locally (not yet
-committed/pushed at the time this ran), copied onto the VM's checkout via
-`scp` to keep the deploy moving without waiting on a full commit→push→pull
-round trip — this creates the same kind of local-vs-git drift on the VM
-that step 1 already hit once; next person pulling should expect `git
-status` to show this file already matching once the commit lands (no
-conflict, content-identical). Container recreated under the new limit and
-confirmed for real, not just "container started":
-```
-$ docker compose -f docker-compose.prod.yml up -d nakalchi-worker
-$ docker inspect nakalchi-nakalchi-worker-1 --format '{{.HostConfig.Memory}}'
-605028352   # = 577.0 MiB exactly
-$ docker stats --no-stream nakalchi-nakalchi-worker-1
-52.93MiB / 577MiB
-$ docker exec nakalchi-nakalchi-worker-1 sh -c 'wget -qO- --timeout=5 http://api:3001/ready'
-{"mongo":true,"redis":true,"worker":true}
+The bench run here during the first deployment measured the old matching
+algorithm, so its numbers were removed. `nakalchi-worker`'s 577 MB `mem_limit`
+came from it and is still in force: the current corpus limit of 1,250
+submissions was measured against that limit, but on a laptop
+(`docs/benchmarks.md`, "Worker capacity"). To check the VM's speed after the
+next deploy, run one large analysis and read `coreMs` in the worker's `matched`
+log line; it should stay under 15000:
+```bash
+docker compose -f docker-compose.prod.yml logs nakalchi-worker | grep '"matched"'
 ```
 
 ## 12. Backup cron — DONE
@@ -541,21 +518,14 @@ returns `200`/`isAdmin:true`) — not recorded in this file or git.
 
 ## 14. Fill in real numbers — DONE
 
-Completed as part of step 11 (bench numbers landed in `docs/benchmarks.md`,
-`README.md`, `docs/resume-bullets.md` immediately after the in-situ run —
-see those files' git history for the exact commit). Nothing here was left
-as a placeholder once its real number existed.
+Completed at the time; the VM numbers have since been removed (step 11).
 
 ---
 
 **Deployment acceptance gate: complete.** Publicly reachable deployment (both
-domains, real TLS); benchmark table with real VM numbers; demo script
+domains, real TLS); demo script
 ready; README complete with a verified local setup; full prod smoke
 (contest → real judge → finalize → integrity analysis → deep-link) against
 public URLs with a real deployment bug caught and fixed along the way;
 backup/restore mechanism verified; DNS auto-renewal installed; admin
 credential rotated; all smoke-test residue cleaned up and count-verified.
-
-`docs/benchmarks.md`'s VM section, README.md's benchmark table, and
-`docs/resume-bullets.md`'s `X`/`Y`/`N` placeholders all get filled from
-what's real by this point — never before.

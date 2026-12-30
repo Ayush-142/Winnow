@@ -79,45 +79,20 @@ reviewer wants ("A was lifted into B").
 
 ## Benchmarks
 
-Dev-machine, single-threaded Node, `packages/core/bench/corpus.bench.ts`
-(synthetic corpus, 5% plagiarism rate, 30% template share):
+Seeded synthetic corpus, `packages/core/bench/corpus.bench.ts`, on an AMD
+Ryzen 5 7530U laptop, Node 24, single-threaded:
 
-| n | wall time | RSS | candidate pairs | full pair count (n·(n-1)/2) | flagged |
-|---|---|---|---|---|---|
-| 100 | 0.40s | 140.0 MB | 656 | 4,950 | 558 |
-| 500 | 2.03s | 317.7 MB | 14,405 | 124,750 | 12,398 |
-| 1,000 | 3.84s | 548.8 MB | 9,835 | 499,500 | 9,196 |
+| n | wall time | peak RSS | candidate pairs | all pairs | planted caught | flagged pairs |
+|---|---|---|---|---|---|---|
+| 100 | 0.68s | 200 MB | 4,950 | 4,950 | 4 of 4 | 4,345 |
+| 500 | 1.71s | 282 MB | 9,441 | 124,750 | 41 of 41 | 9,441 |
+| 1,000 | 1.93s | 369 MB | 36,366 | 499,500 | 73 of 73 | 36,366 |
 
-At n=1,000, candidate pairs are ~1.9% of the full pairwise count — the
-inverted index prunes the overwhelming majority of comparisons before any
-scoring work happens. Full analysis (1,000 submissions) in 3.84s is well
-under the project's own 60s acceptance gate. Full breakdown, including the
-inverted-index representation and hash-representation micro-benchmarks:
-[docs/benchmarks.md](docs/benchmarks.md).
-
-*Candidate pairs dip from n=500 to n=1,000 (both tables) — verified cause:
-`corpusCap`'s fixed absolute document-frequency bound (100 submissions)
-becomes a proportionally stricter filter as the corpus grows, excluding
-more of the synthetic generator's accidentally-common hashes at larger n;
-confirmed by ablation, not generator randomness — full mechanism and
-ablation data in [docs/benchmarks.md](docs/benchmarks.md).*
-
-**In-situ Azure VM numbers** (same script, same params, run unconstrained
-on the VM host with both CodeArena's and Nakalchi's containers already
-resident and idle — the honest in-situ condition):
-
-| n | wall time | RSS | candidate pairs | full pair count | flagged |
-|---|---|---|---|---|---|
-| 100 | 0.27s | 150.0 MB | 576 | 4,950 | 489 |
-| 500 | 0.96s | 330.8 MB | 14,026 | 124,750 | 12,042 |
-| 1,000 | 1.42s | 443.6 MB | 9,785 | 499,500 | 9,199 |
-
-1.42s at n=1,000 — ~42x margin under the 60s gate, so the pre-approved
-`worker_threads` fingerprinting fan-out was **not** built (trigger
-threshold: >60s). Peak RSS cross-checked against `/usr/bin/time -v`
-(443.82MB, agrees with the script's own 443.6MB self-report) and used to
-size `nakalchi-worker`'s production `mem_limit` at 577MB
-(`docker-compose.prod.yml`). Full detail: [docs/benchmarks.md](docs/benchmarks.md).
+This measures speed and memory, not precision: the generator only knows six
+statement shapes, so most unrelated files look alike and flag too. An analysis
+is limited to 1,250 submissions, the largest size measured to fit the
+production worker's memory and time budget. Details, including the comparison
+with the previous algorithm: [docs/benchmarks.md](docs/benchmarks.md).
 
 **Detection accuracy** (a distinct claim from performance): real corpus
 test (`packages/core/test/pipeline.test.ts`, `corpus/two-sum-cpp`) — all 6

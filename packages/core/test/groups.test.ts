@@ -2,10 +2,13 @@
  * Mass copying: when many submissions share one solution, the copies must not
  * be mistaken for a template and filtered away. See pipeline.ts's grouping.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { analyzeCorpus } from '../src/pipeline.js';
 import type { AnalysisResult, PairScore, SubmissionInput } from '../src/types.js';
 import { SOL02, cpp, randomStatement, seededRandom, unrelatedPrograms } from './synthetic.js';
+
+// The corpus-scale cases take about a second each; leave room for slow CI machines.
+vi.setConfig({ testTimeout: 60_000 });
 
 const copies = (count: number, source = SOL02): SubmissionInput[] =>
   Array.from({ length: count }, (_, i) => cpp(`copy${i}`, source));
