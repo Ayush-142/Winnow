@@ -50,9 +50,9 @@ single-threaded) is met. Earlier versions of this page had numbers from the
 deployment VM; they described the old algorithm and have been removed. The
 current one has not been benchmarked there.
 
-## Worker capacity (sets `MAX_CORPUS_SIZE`)
+## Worker capacity (sets `MAX_PARTITION_SIZE` and `MAX_TOTAL_SUBMISSIONS`)
 
-How large one analysis may be, measured through the real worker: the
+How many submissions one problem may have in one language, measured through the real worker: the
 production image, a hard 577 MB limit without swap (`docker-compose.prod.yml`'s
 `mem_limit`), a fresh container per run, MongoDB and Redis in their own
 containers. Machine: AMD Ryzen 5 7530U with Radeon Graphics, Docker Desktop on Windows,
@@ -72,9 +72,25 @@ The spread between identical runs comes from the machine: an 8 GB laptop in
 use, short on memory. The limit is the largest size that stayed within budget
 on every run.
 
-So `MAX_CORPUS_SIZE` is **1,250** (was 5,000, never measured). Time is the
-limit, not memory, and it has not been measured on the deployment VM: check
-the `coreMs` field in the worker's `matched` log line there.
+So `MAX_PARTITION_SIZE` is **1,250**. Time is the limit, not memory, and it has
+not been measured on the deployment VM: check the `coreMs` field in the
+worker's `matched` log line there.
+
+**Several problems in one analysis.** Each (problem, language) partition is
+loaded, matched and saved before the next one is loaded, so memory should
+depend on the largest partition only. Same setup:
+
+| partitions | submissions | pairs stored | peak RSS | longest core time | whole job |
+|---|---|---|---|---|---|
+| 1 × 1,250 | 1,250 | 58,414 | 346 MB | 4.1s | 16s |
+| 8 × 1,250 | 10,000 | 464,646 | **352 MB** | 7.7s | 2 min 3s |
+
+`MAX_TOTAL_SUBMISSIONS` is **10,000**, the largest size measured. What it
+bounds is time and storage: the worker runs one job at a time, so others wait
+those two minutes, and this run stored 204 MB of pairs (24 MB on disk) and
+59 MB of sources. In direct mode the 50 MB request body limit is usually
+reached first: in the API container's 160 MB, 7,500 of these files (44.7 MB)
+were accepted, and 10,000 (59.5 MB) refused for their size.
 
 The corpus is `bench/syntheticCorpus.ts` at ~200 lines per file. The limit
 counts submissions, so files near the 256 KB per-file limit cost far more.

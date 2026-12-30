@@ -70,28 +70,26 @@ async function fetchPageWithRetry(contestId: string, problemId: string, cursor: 
 }
 
 /**
- * All-or-nothing: accumulates purely in memory across every page of every
- * problemId. If any page exhausts its retries, this throws immediately and
- * nothing fetched so far is returned - the caller never persists a partial
- * corpus. onProgress fires once per completed problemId (not per page),
- * giving the worker a coarse-but-honest progress signal without needing to
- * know the total submission count up front.
+ * Yields one page at a time, so the caller never has to hold a whole contest.
+ * Throws if any page exhausts its retries: pages already yielded are then an
+ * incomplete corpus, and it is up to the caller not to analyse them.
+ * onProgress fires once per completed problemId (not per page), giving the
+ * worker a coarse-but-honest progress signal without needing to know the
+ * total submission count up front.
  */
-export async function fetchContestSubmissions(
+export async function* fetchContestSubmissions(
   contestId: string,
   problemIds: string[],
   onProgress?: (done: number, total: number) => void,
-): Promise<CodeArenaSubmission[]> {
-  const all: CodeArenaSubmission[] = [];
+): AsyncGenerator<CodeArenaSubmission[]> {
   for (let i = 0; i < problemIds.length; i++) {
     const problemId = problemIds[i]!;
     let cursor: string | null = null;
     do {
       const page = await fetchPageWithRetry(contestId, problemId, cursor);
-      all.push(...page.submissions);
+      yield page.submissions;
       cursor = page.nextCursor;
     } while (cursor !== null);
     onProgress?.(i + 1, problemIds.length);
   }
-  return all;
 }

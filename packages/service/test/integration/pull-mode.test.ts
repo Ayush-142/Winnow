@@ -15,6 +15,7 @@ import type { Job } from 'bullmq';
 import { startTestHarness, clearDatabase, waitForAnalysisStatus, type TestHarness } from './testHarness.js';
 import { Analysis } from '../../src/models/Analysis.js';
 import { SubmissionSnapshot } from '../../src/models/SubmissionSnapshot.js';
+import { MAX_TOTAL_SUBMISSIONS } from '../../src/lib/limits.js';
 import { processAnalyzeJob } from '../../src/queue/analysisWorker.js';
 import { enqueueAnalysis, type AnalyzeJobData } from '../../src/queue/queues.js';
 import { CodeArenaFetchError, type CodeArenaSubmission } from '../../src/integrations/codearena.js';
@@ -44,6 +45,11 @@ const codeArenaSubmissions: CodeArenaSubmission[] = [
   { externalId: 'e2', userRef: 'u2', problemRef: 'p1', language: 'cpp', source: sharedBody },
 ];
 
+const pages = (...all: CodeArenaSubmission[][]) =>
+  async function* () {
+    yield* all;
+  };
+
 describe('pull-mode worker fetch stage', () => {
   let harness: TestHarness;
 
@@ -61,7 +67,7 @@ describe('pull-mode worker fetch stage', () => {
   });
 
   it('fetches, snapshots, and completes normally on success', async () => {
-    fetchContestSubmissions.mockResolvedValue(codeArenaSubmissions);
+    fetchContestSubmissions.mockImplementation(pages(codeArenaSubmissions));
 
     const analysis = await Analysis.create({
       source: 'codearena',
@@ -83,7 +89,10 @@ describe('pull-mode worker fetch stage', () => {
   });
 
   it('propagates CodeArenaFetchError instead of swallowing it, leaving the analysis non-terminal', async () => {
-    fetchContestSubmissions.mockRejectedValue(new CodeArenaFetchError('all page attempts exhausted'));
+    fetchContestSubmissions.mockImplementation(async function* () {
+      yield codeArenaSubmissions;
+      throw new CodeArenaFetchError('all page attempts exhausted');
+    });
 
     const analysis = await Analysis.create({
       source: 'codearena',
@@ -103,7 +112,7 @@ describe('pull-mode worker fetch stage', () => {
   });
 
   it('an empty fetched corpus is an UnrecoverableError, reaching failed without retry backoff', async () => {
-    fetchContestSubmissions.mockResolvedValue([]);
+    fetchContestSubmissions.mockImplementation(pages());
 
     const analysis = await Analysis.create({
       source: 'codearena',
@@ -126,7 +135,7 @@ describe('pull-mode worker fetch stage', () => {
   });
 
   it('wipes a stray partial-insert snapshot before re-fetching (restart-safety, FIX 2)', async () => {
-    fetchContestSubmissions.mockResolvedValue(codeArenaSubmissions);
+    fetchContestSubmissions.mockImplementation(pages(codeArenaSubmissions));
 
     const analysis = await Analysis.create({
       source: 'codearena',
@@ -153,5 +162,40 @@ describe('pull-mode worker fetch stage', () => {
 
     const snapshots = await SubmissionSnapshot.find({ analysisId: analysis._id }).lean();
     expect(snapshots.map((s) => s.externalId).sort()).toEqual(['e1', 'e2']);
+  });
+
+  const many = (problemRef: string, count: number): CodeArenaSubmission[] =>
+    Array.from({ length: count }, (_, i) => ({ externalId: `${problemRef}-${i}`, userRef: `u${i}`, problemRef, language: 'cpp', source: 'x' }));
+  const pullAnalysis = () =>
+    Analysis.create({
+      source: 'codearena',
+      contestRef: { contestId: 'c1', problemIds: ['p1', 'p2'] },
+      params: { k: 17, w: 4, basecodeMaxFreq: 1.1, flagThreshold: 0.35 },
+      status: 'queued',
+    });
+
+  it('applies the size limit per problem and language, not to the contest', async () => {
+    fetchContestSubmissions.mockImplementation(pages(many('p1', 1250), many('p2', 1250)));
+    const ok = await pullAnalysis();
+    await processAnalyzeJob(fakeJob(ok._id.toString()));
+    expect((await Analysis.findById(ok._id))!.stats.submissions).toBe(2500);
+
+    fetchContestSubmissions.mockImplementation(pages(many('p1', 1250), many('p2', 1251)));
+    const tooLarge = await pullAnalysis();
+    await enqueueAnalysis(harness.queue, tooLarge._id.toString());
+    const failed = await waitForAnalysisStatus(tooLarge._id.toString(), ['failed'], 8_000);
+    expect(failed.error).toMatch(/1250.*p2/);
+    // Nothing will ever read these, so they are not kept.
+    expect(await SubmissionSnapshot.countDocuments({ analysisId: tooLarge._id })).toBe(0);
+  });
+
+  it('stops fetching as soon as a limit is exceeded, storing page by page', async () => {
+    let served = 0;
+    fetchContestSubmissions.mockImplementation(async function* () {
+      for (; served < 50; served++) yield many(`p${served}`, 1000);
+    });
+    const analysis = await pullAnalysis();
+    await expect(processAnalyzeJob(fakeJob(analysis._id.toString()))).rejects.toThrow('in total');
+    expect(served).toBe(Math.floor(MAX_TOTAL_SUBMISSIONS / 1000));
   });
 });

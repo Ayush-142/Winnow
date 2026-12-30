@@ -59,7 +59,9 @@ describe('outbound request timeouts', () => {
   ])('CodeArena page fetch: retries after 10s when the server %s', async (_, handler) => {
     env.CODEARENA_BASE_URL = await serve(handler, page);
 
-    await expect(fetchContestSubmissions('c1', ['p1'])).resolves.toEqual([]);
+    const pages: unknown[] = [];
+    for await (const page of fetchContestSubmissions('c1', ['p1'])) pages.push(page);
+    expect(pages).toEqual([[]]);
 
     expect(requests).toBe(2);
     expect(timeouts).toEqual([10_000, 10_000]);

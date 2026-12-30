@@ -10,6 +10,12 @@ function jsonResponse(body: unknown, ok = true, status = 200): Response {
   return { ok, status, json: async () => body } as Response;
 }
 
+async function collect<T>(pages: AsyncIterable<T>): Promise<T[]> {
+  const all: T[] = [];
+  for await (const page of pages) all.push(page);
+  return all;
+}
+
 describe('integrations/codearena.ts: fetchContestSubmissions', () => {
   const fetchMock = vi.fn();
 
@@ -38,9 +44,9 @@ describe('integrations/codearena.ts: fetchContestSubmissions', () => {
       );
 
     const onProgress = vi.fn();
-    const result = await fetchContestSubmissions('c1', ['p1', 'p2'], onProgress);
+    const pages = await collect(fetchContestSubmissions('c1', ['p1', 'p2'], onProgress));
 
-    expect(result.map((s) => s.externalId)).toEqual(['e1', 'e2', 'e3']);
+    expect(pages.map((page) => page.map((s) => s.externalId))).toEqual([['e1'], ['e2'], ['e3']]);
     expect(fetchMock).toHaveBeenCalledTimes(3);
     // Each page request must carry the internal auth header.
     for (const call of fetchMock.mock.calls) {
@@ -57,16 +63,16 @@ describe('integrations/codearena.ts: fetchContestSubmissions', () => {
       .mockRejectedValueOnce(new Error('ECONNRESET'))
       .mockResolvedValueOnce(jsonResponse({ submissions: [{ externalId: 'e1', userRef: 'u1', problemRef: 'p1', language: 'cpp', source: 's1' }], nextCursor: null }));
 
-    const result = await fetchContestSubmissions('c1', ['p1']);
+    const pages = await collect(fetchContestSubmissions('c1', ['p1']));
 
-    expect(result).toHaveLength(1);
+    expect(pages.flat()).toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('throws CodeArenaFetchError after exhausting all page retries', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ error: 'boom' }, false, 500));
 
-    await expect(fetchContestSubmissions('c1', ['p1'])).rejects.toThrow(CodeArenaFetchError);
+    await expect(collect(fetchContestSubmissions('c1', ['p1']))).rejects.toThrow(CodeArenaFetchError);
     expect(fetchMock).toHaveBeenCalledTimes(3); // MAX_PAGE_ATTEMPTS
   });
 });

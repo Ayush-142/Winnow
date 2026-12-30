@@ -7,9 +7,10 @@ import type { AnalysisResult, Language, PairScore, SubmissionInput } from '@winn
 import { analyzeCorpus, fingerprint, tokenizeCpp, tokenizePython } from '@winnow/core';
 import { env } from '../config/env.js';
 import { logger } from '../lib/logger.js';
-import { decodeSource, encodeSource } from '../lib/gzip.js';
+import { decodeSource } from '../lib/gzip.js';
 import { connectMongo } from '../lib/mongo.js';
-import { MAX_SUBMISSION_SIZE_BYTES, MAX_CORPUS_SIZE } from '../lib/limits.js';
+import { CorpusSizeCheck, MAX_SUBMISSION_SIZE_BYTES } from '../lib/limits.js';
+import { storeSnapshots } from '../lib/snapshots.js';
 import { fetchContestSubmissions } from '../integrations/codearena.js';
 import { Analysis, type AnalysisDoc } from '../models/Analysis.js';
 import { SubmissionSnapshot } from '../models/SubmissionSnapshot.js';
@@ -17,72 +18,169 @@ import { Pair } from '../models/Pair.js';
 import { deliverWebhook } from '../webhooks/notify.js';
 import { ANALYZE_QUEUE_NAME, createRedisConnection, type AnalyzeJobData } from './queues.js';
 
-/** Winnow-introduced constant: progress-reporting granularity during the per-submission metadata pass (§5 item 4). */
-const PROGRESS_UPDATE_EVERY_N_SUBMISSIONS = 25;
+/** Submissions per metadata write and progress update; also how often the event loop gets to renew the job lock. */
+const METADATA_BATCH = 25;
 
 /** Pairs are converted and written this many at a time, so memory doesn't scale with a second copy of all of them. */
 const PAIR_INSERT_BATCH = 1000;
 
 /**
  * Pull mode: fetches submissions from CodeArena and stores them as
- * SubmissionSnapshot docs. Called only when `snapshotsComplete` is false -
- * which covers both "never fetched yet" and "a prior attempt's insertMany
- * was interrupted, leaving an untrustworthy partial prefix" (plan review
- * FIX 2: insertMany is not atomic, so trusting `snapshots.length > 0` alone
- * would risk silently analyzing a partial corpus after a crash). Always
- * wipes any existing docs for this analysisId first so a partial prefix is
- * never mixed with a fresh insert; only flips `snapshotsComplete` to true
- * once the fresh insertMany has actually succeeded.
+ * SubmissionSnapshot docs, page by page. Called only when `snapshotsComplete`
+ * is false - which covers both "never fetched yet" and "a prior attempt was
+ * interrupted, leaving an untrustworthy partial prefix" (trusting
+ * `snapshots.length > 0` alone would risk silently analyzing a partial corpus
+ * after a crash). Always wipes any existing docs for this analysisId first so a
+ * partial prefix is never mixed with a fresh insert; only flips
+ * `snapshotsComplete` to true once every page has been stored.
  */
 async function fetchAndStorePullModeSnapshots(analysis: HydratedDocument<AnalysisDoc>, log: Logger): Promise<void> {
   const { contestId, problemIds } = analysis.contestRef!;
 
   await SubmissionSnapshot.deleteMany({ analysisId: analysis._id });
 
-  const fetched = await fetchContestSubmissions(contestId, problemIds, (done, total) => {
+  const pages = fetchContestSubmissions(contestId, problemIds, (done, total) => {
     // Fire-and-forget atomic update (plan review FIX 1): analysis.save()
-    // here would race the sequential *awaited* saves in stages 1/2 below -
-    // mongoose forbids concurrent .save() calls on one loaded document
-    // (throws ParallelSaveError). updateOne bypasses the loaded document
-    // entirely, so it can safely run concurrently with anything else.
+    // here would race the sequential *awaited* saves below - mongoose forbids
+    // concurrent .save() calls on one loaded document (throws
+    // ParallelSaveError). updateOne bypasses the loaded document entirely, so
+    // it can safely run concurrently with anything else.
     void Analysis.updateOne({ _id: analysis._id }, { $set: { progress: Math.min(9, Math.round((done / total) * 10)) } });
   });
 
-  const usable = fetched.filter((s) => Buffer.byteLength(s.source, 'utf8') <= MAX_SUBMISSION_SIZE_BYTES);
-  if (usable.length !== fetched.length) {
-    log.warn({ skipped: fetched.length - usable.length }, 'skipped oversized submissions from CodeArena pull');
-  }
-  // Deterministic, not transient - retrying won't fix either of these, so
-  // skip BullMQ's retry/backoff entirely rather than burning 3 attempts on
-  // a condition that can't change between attempts (plan review FIX 3).
-  if (usable.length === 0) {
-    throw new UnrecoverableError('no analyzable submissions after filtering');
-  }
-  if (usable.length > MAX_CORPUS_SIZE) {
-    throw new UnrecoverableError(`corpus too large: ${usable.length} exceeds cap of ${MAX_CORPUS_SIZE}`);
+  const size = new CorpusSizeCheck();
+  let stored = 0;
+  let skipped = 0;
+  for await (const page of pages) {
+    const usable = page.filter((s) => Buffer.byteLength(s.source, 'utf8') <= MAX_SUBMISSION_SIZE_BYTES);
+    for (const s of usable) {
+      const tooLarge = size.add(s);
+      if (tooLarge === undefined) continue;
+      await SubmissionSnapshot.deleteMany({ analysisId: analysis._id });
+      // Deterministic, not transient - retrying won't fix it, so skip
+      // BullMQ's retry/backoff entirely (plan review FIX 3). Same below.
+      throw new UnrecoverableError(tooLarge);
+    }
+    await storeSnapshots(analysis._id, usable);
+    stored += usable.length;
+    skipped += page.length - usable.length;
   }
 
-  const snapshotDocs = usable.map((s) => {
-    const { buffer, encoding } = encodeSource(s.source);
-    return {
-      analysisId: analysis._id,
-      externalId: s.externalId,
-      userRef: s.userRef,
-      problemRef: s.problemRef,
-      language: s.language,
-      source: buffer,
-      sourceEncoding: encoding,
-    };
-  });
-  await SubmissionSnapshot.insertMany(snapshotDocs);
+  if (skipped > 0) log.warn({ skipped }, 'skipped oversized submissions from CodeArena pull');
+  if (stored === 0) throw new UnrecoverableError('no analyzable submissions after filtering');
 
   analysis.snapshotsComplete = true;
   await analysis.save();
 }
 
+/** Submissions of one problem in one language: the unit that is loaded, matched and saved at a time. */
+interface Partition {
+  problemRef: string;
+  language: Language;
+  size: number;
+}
+
+interface PartitionTotals {
+  fingerprints: number;
+  candidatePairs: number;
+  flaggedPairs: number;
+}
+
+async function listPartitions(analysisId: mongoose.Types.ObjectId): Promise<Partition[]> {
+  const rows = await SubmissionSnapshot.aggregate<{ _id: { problemRef: string; language: Language }; size: number }>([
+    { $match: { analysisId } },
+    { $group: { _id: { problemRef: '$problemRef', language: '$language' }, size: { $sum: 1 } } },
+    { $sort: { '_id.problemRef': 1, '_id.language': 1 } },
+  ]);
+  return rows.map(({ _id, size }) => ({ problemRef: _id.problemRef, language: _id.language, size }));
+}
+
 /**
- * Job handler - idempotency guard, per-submission metadata pass, grouped
- * analyzeCorpus calls, restart-safe finalize. See the phase plan's
+ * Loads, matches and saves one partition. Nothing it loads outlives the call,
+ * so memory depends on the largest partition, not on the whole analysis.
+ *
+ * Fingerprints are never meaningfully compared across problems or languages,
+ * and mixing them would skew the document frequencies that template filtering
+ * relies on, which is why partitions are independent in the first place.
+ */
+async function analyzePartition(
+  analysis: HydratedDocument<AnalysisDoc>,
+  { problemRef, language, size }: Partition,
+  log: Logger,
+  onProgress: (fractionDone: number) => Promise<void>,
+): Promise<PartitionTotals> {
+  const { params } = analysis;
+  // _id order is insertion order, which decides who represents a group of copies.
+  const snapshots = await SubmissionSnapshot.find({ analysisId: analysis._id, problemRef, language }).sort({ _id: 1 }).lean();
+  const userRefs = new Map(snapshots.map((s) => [String(s._id), s.userRef]));
+
+  // --- Stage 1: per-submission metadata (tokenCount/fingerprintCount) ---
+  // Redundant with what analyzeCorpus does internally (approved tradeoff, see
+  // phase plan's "Core boundary check").
+  const submissions: SubmissionInput[] = [];
+  let fingerprintsTotal = 0;
+  for (let i = 0; i < snapshots.length; i += METADATA_BATCH) {
+    const updates = snapshots.slice(i, i + METADATA_BATCH).map((snap) => {
+      const source = decodeSource(snap.source, snap.sourceEncoding);
+      submissions.push({ id: String(snap._id), language, source });
+      const tokenCount = (language === 'cpp' ? tokenizeCpp(source) : tokenizePython(source)).length;
+      const fingerprintCount = fingerprint(source, language, { k: params.k, w: params.w }).length;
+      fingerprintsTotal += fingerprintCount;
+      return { updateOne: { filter: { _id: snap._id }, update: { $set: { tokenCount, fingerprintCount } } } };
+    });
+    await SubmissionSnapshot.bulkWrite(updates);
+    await onProgress((submissions.length / snapshots.length) * 0.5);
+  }
+
+  // --- Stage 2: matching ---
+  const coreStartedAt = performance.now();
+  const result: AnalysisResult = analyzeCorpus(submissions, {
+    k: params.k,
+    w: params.w,
+    basecodeMaxFreq: params.basecodeMaxFreq,
+    flagThreshold: params.flagThreshold,
+    // Undefined on analyses from before these were stored; core's defaults apply then.
+    minSharedFingerprints: params.minSharedFingerprints ?? undefined,
+    corpusCapMin: params.corpusCapMin ?? undefined,
+    corpusCapFraction: params.corpusCapFraction ?? undefined,
+    starterCode: analysis.starterCode
+      ?.filter((s) => s.problemRef === problemRef && s.language === language)
+      .map((s) => ({ language: s.language as Language, source: s.source })),
+  });
+
+  // Synchronous, so it blocks BullMQ's lock renewal: must stay well under the 30s lock (see MAX_PARTITION_SIZE).
+  const coreMs = Math.round(performance.now() - coreStartedAt);
+  log.info({ problemRef, language, submissions: size, pairs: result.pairs.length, coreMs }, 'matched');
+
+  const toPairDoc = (p: PairScore) => ({
+    analysisId: analysis._id,
+    problemRef,
+    a: { snapshotId: new mongoose.Types.ObjectId(p.a), userRef: userRefs.get(p.a)! },
+    b: { snapshotId: new mongoose.Types.ObjectId(p.b), userRef: userRefs.get(p.b)! },
+    simAtoB: p.simAtoB,
+    simBtoA: p.simBtoA,
+    maxSim: Math.max(p.simAtoB, p.simBtoA),
+    sharedFingerprints: p.sharedFingerprints,
+    longestRegionTokens: p.longestRegionTokens,
+    flagged: p.flagged,
+    regions: p.regions,
+  });
+  for (let i = 0; i < result.pairs.length; i += PAIR_INSERT_BATCH) {
+    // lean: these come straight from core, so skip building a Mongoose document for each.
+    await Pair.insertMany(result.pairs.slice(i, i + PAIR_INSERT_BATCH).map(toPairDoc), { lean: true });
+  }
+  await onProgress(1);
+
+  return {
+    fingerprints: fingerprintsTotal,
+    candidatePairs: result.stats.candidatePairs,
+    flaggedPairs: result.pairs.filter((p) => p.flagged).length,
+  };
+}
+
+/**
+ * Job handler - idempotency guard, one partition after another, restart-safe
+ * finalize. See the phase plan's
  * "Queue design" section for the full reasoning.
  */
 export async function processAnalyzeJob(job: Job<AnalyzeJobData>): Promise<void> {
@@ -119,136 +217,41 @@ export async function processAnalyzeJob(job: Job<AnalyzeJobData>): Promise<void>
       await fetchAndStorePullModeSnapshots(analysis, log);
     }
 
-    const snapshots = await SubmissionSnapshot.find({ analysisId: analysis._id });
-    if (snapshots.length === 0) {
+    const partitions = await listPartitions(analysis._id);
+    if (partitions.length === 0) {
       throw new Error('no submission snapshots found for this analysis');
     }
-
-    // --- Stage 1: per-submission metadata pass (tokenCount/fingerprintCount) ---
-    // Redundant with what analyzeCorpus does internally (approved
-    // tradeoff, see phase plan's "Core boundary check" - core stays
-    // unchanged and unextended). Progress reported every N submissions.
-    const decodedSources = new Map<string, string>();
-    let fingerprintsTotal = 0;
-    for (let i = 0; i < snapshots.length; i++) {
-      const snap = snapshots[i]!;
-      const source = decodeSource(snap.source as Buffer, snap.sourceEncoding as 'utf8' | 'gzip');
-      decodedSources.set(snap._id.toString(), source);
-
-      const language = snap.language as Language;
-      const tokens = language === 'cpp' ? tokenizeCpp(source) : tokenizePython(source);
-      const fingerprints = fingerprint(source, language, { k: analysis.params.k, w: analysis.params.w });
-
-      snap.tokenCount = tokens.length;
-      snap.fingerprintCount = fingerprints.length;
-      fingerprintsTotal += fingerprints.length;
-      await snap.save();
-
-      if ((i + 1) % PROGRESS_UPDATE_EVERY_N_SUBMISSIONS === 0 || i === snapshots.length - 1) {
-        // Stage 1 occupies the first half of the progress bar; stage 2 (matching) the second.
-        analysis.progress = Math.min(49, Math.round(((i + 1) / snapshots.length) * 50));
-        await analysis.save();
-      }
-    }
-
-    // --- Stage 2: matching, partitioned by problem and language ---
-    // Fingerprints are never meaningfully compared across problems or
-    // languages, and mixing them would skew the document frequencies that
-    // template filtering relies on. So analyzeCorpus runs once per partition.
-    const partitions = new Map<string, typeof snapshots>();
-    for (const snap of snapshots) {
-      const key = JSON.stringify([snap.problemRef, snap.language]);
-      const list = partitions.get(key);
-      if (list) list.push(snap);
-      else partitions.set(key, [snap]);
-    }
-
-    const snapshotMeta = new Map(snapshots.map((s) => [s._id.toString(), { userRef: s.userRef }]));
+    const submissionsTotal = partitions.reduce((sum, p) => sum + p.size, 0);
 
     // Clears whatever a previous, interrupted attempt stored. Status only
-    // becomes 'completed' after every pair is in, so this is restart-safe
+    // becomes 'completed' after every partition is in, so this is restart-safe
     // without a Mongo transaction (the single-node mongo:7.0 container isn't
     // a replica set anyway).
     await Pair.deleteMany({ analysisId: analysis._id });
 
-    let candidatePairsTotal = 0;
-    let flaggedTotal = 0;
-    let partitionsDone = 0;
-
-    for (const partition of partitions.values()) {
-      const { problemRef, language } = partition[0]!;
-      const submissionInputs: SubmissionInput[] = partition.map((s) => ({
-        id: s._id.toString(),
-        language: s.language as Language,
-        source: decodedSources.get(s._id.toString())!,
-      }));
-
-      const coreStartedAt = performance.now();
-      const result: AnalysisResult = analyzeCorpus(submissionInputs, {
-        k: analysis.params.k,
-        w: analysis.params.w,
-        basecodeMaxFreq: analysis.params.basecodeMaxFreq,
-        flagThreshold: analysis.params.flagThreshold,
-        // Undefined on analyses from before these were stored; core's defaults apply then.
-        minSharedFingerprints: analysis.params.minSharedFingerprints ?? undefined,
-        corpusCapMin: analysis.params.corpusCapMin ?? undefined,
-        corpusCapFraction: analysis.params.corpusCapFraction ?? undefined,
-        starterCode: analysis.starterCode
-          ?.filter((s) => s.problemRef === problemRef && s.language === language)
-          .map((s) => ({ language: s.language as Language, source: s.source })),
+    const totals: PartitionTotals = { fingerprints: 0, candidatePairs: 0, flaggedPairs: 0 };
+    let submissionsDone = 0;
+    for (const partition of partitions) {
+      const partitionTotals = await analyzePartition(analysis, partition, log, async (fraction) => {
+        analysis.progress = Math.min(99, Math.round(((submissionsDone + fraction * partition.size) / submissionsTotal) * 99));
+        await analysis.save();
       });
-
-      // Synchronous, so it blocks BullMQ's lock renewal: must stay well under the 30s lock (see MAX_CORPUS_SIZE).
-      const coreMs = Math.round(performance.now() - coreStartedAt);
-      log.info({ problemRef, language, submissions: partition.length, pairs: result.pairs.length, coreMs }, 'matched');
-
-      const toPairDoc = (p: PairScore) => ({
-        analysisId: analysis._id,
-        problemRef,
-        a: { snapshotId: new mongoose.Types.ObjectId(p.a), userRef: snapshotMeta.get(p.a)!.userRef },
-        b: { snapshotId: new mongoose.Types.ObjectId(p.b), userRef: snapshotMeta.get(p.b)!.userRef },
-        simAtoB: p.simAtoB,
-        simBtoA: p.simBtoA,
-        maxSim: Math.max(p.simAtoB, p.simBtoA),
-        sharedFingerprints: p.sharedFingerprints,
-        longestRegionTokens: p.longestRegionTokens,
-        flagged: p.flagged,
-        regions: p.regions,
-      });
-      for (let i = 0; i < result.pairs.length; i += PAIR_INSERT_BATCH) {
-        // lean: these come straight from core, so skip building a Mongoose document for each.
-        await Pair.insertMany(result.pairs.slice(i, i + PAIR_INSERT_BATCH).map(toPairDoc), { lean: true });
-      }
-      candidatePairsTotal += result.stats.candidatePairs;
-      flaggedTotal += result.pairs.filter((p) => p.flagged).length;
-
-      // Progress granularity within stage 2 is per partition, not
-      // per-N-submissions: core's analyzeCorpus() is a synchronous,
-      // zero-I/O black box with no progress callback hook, and core stays
-      // unchanged this phase - this is the finest granularity available
-      // without touching core.
-      partitionsDone += 1;
-      analysis.progress = 50 + Math.min(49, Math.round((partitionsDone / partitions.size) * 50));
-      await analysis.save();
+      submissionsDone += partition.size;
+      totals.fingerprints += partitionTotals.fingerprints;
+      totals.candidatePairs += partitionTotals.candidatePairs;
+      totals.flaggedPairs += partitionTotals.flaggedPairs;
     }
 
-    // --- Stage 3: finalize ---
-    // All pairs are stored by now; flip the status last.
+    // Every partition is stored by now; flip the status last.
     const wallMs = Math.round(performance.now() - startedAt);
 
     analysis.status = 'completed';
     analysis.progress = 100;
-    analysis.stats = {
-      submissions: snapshots.length,
-      fingerprints: fingerprintsTotal,
-      candidatePairs: candidatePairsTotal,
-      flaggedPairs: flaggedTotal,
-      wallMs,
-    };
+    analysis.stats = { submissions: submissionsTotal, ...totals, wallMs };
     analysis.completedAt = new Date();
     await analysis.save();
 
-    log.info({ wallMs, candidatePairs: candidatePairsTotal, flaggedPairs: flaggedTotal }, 'analysis completed');
+    log.info({ wallMs, ...totals }, 'analysis completed');
 
     if (analysis.webhook) {
       await deliverWebhook(analysis);

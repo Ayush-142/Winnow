@@ -400,8 +400,8 @@ $ ls -la ~/duckdns/duck.sh
 
 The bench run here during the first deployment measured the old matching
 algorithm, so its numbers were removed. `winnow-worker`'s 577 MB `mem_limit`
-came from it and is still in force: the current corpus limit of 1,250
-submissions was measured against that limit, but on a laptop
+came from it and is still in force: the current limit of 1,250
+submissions per problem and language was measured against that limit, but on a laptop
 (`docs/benchmarks.md`, "Worker capacity"). To check the VM's speed after the
 next deploy, run one large analysis and read `coreMs` in the worker's `matched`
 log line; it should stay under 15000:

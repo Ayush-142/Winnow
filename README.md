@@ -102,9 +102,10 @@ Ryzen 5 7530U laptop, Node 24, single-threaded:
 | 1,000 | 1.93s | 369 MB | 36,366 | 499,500 | 73 of 73 | 36,366 |
 
 This measures speed and memory, not precision: the generator only knows six
-statement shapes, so most unrelated files look alike and flag too. An analysis
-is limited to 1,250 submissions, the largest size measured to fit the
-production worker's memory and time budget. Details, including the comparison
+statement shapes, so most unrelated files look alike and flag too. Each
+problem is limited to 1,250 submissions per language, the largest size measured
+to fit the production worker's memory and time budget, and an analysis to
+10,000 in total. Details, including the comparison
 with the previous algorithm: [docs/benchmarks.md](docs/benchmarks.md).
 
 **Detection behaviour** (`packages/core/test/pipeline.test.ts`): on the
@@ -193,10 +194,11 @@ What gets past the detector, with measured examples:
 ```
 POST /analyses
   body: { submissions: [{ externalId, userRef, problemRef,
-          language, source }] }                        # direct mode, max 1,250
-     or { source: "codearena", contestId, problemIds } # pull mode, same limit
+          language, source }] }                        # direct mode
+     or { source: "codearena", contestId, problemIds } # pull mode
   both also take: params?, callbackUrl?,
           starterCode?: [{ problemRef, language, source }]  # max 1 MB in total
+  limits: 1,250 submissions per problem and language, 10,000 in total
   → 202 { analysisId }
 
 GET  /analyses                    → paginated list; ?status=&cursor=&limit=

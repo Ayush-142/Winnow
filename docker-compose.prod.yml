@@ -59,7 +59,7 @@ services:
       dockerfile: packages/service/Dockerfile
     command: ["node", "packages/service/dist/queue/analysisWorker.js"]
     restart: unless-stopped
-    # The worker's corpus limit (MAX_CORPUS_SIZE in packages/service/src/lib/limits.ts)
+    # The worker's size limit (MAX_PARTITION_SIZE in packages/service/src/lib/limits.ts)
     # was measured against exactly this value - see docs/benchmarks.md's
     # "Worker capacity". Change them together.
     mem_limit: 577m

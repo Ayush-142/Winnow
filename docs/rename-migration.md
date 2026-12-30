@@ -177,8 +177,8 @@ route can stay as they are.
 | `NEXT_PUBLIC_NAKALCHI_WEB_URL=https://<new-domain>`, then rebuild the frontend | root `.env.production` |
 
 Two behaviour changes to know about: admins following a report link are asked
-for the new login, and an analysis is limited to 1,250 submissions (was
-5,000), counted over all problems of the contest.
+for the new login, and a contest is limited to 1,250 submissions per
+problem and language, 10,000 in total (was 5,000 in total).
 
 ## 9. When the old names can be removed
 

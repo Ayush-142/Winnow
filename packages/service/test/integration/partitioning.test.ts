@@ -109,7 +109,7 @@ describe('worker partitioning', () => {
       { problemRef: 'with', language: 'cpp', source: BOILERPLATE },
       { problemRef: 'without', language: 'python', source: 'pass' },
     ];
-    fetchContestSubmissions.mockResolvedValue(submissions);
+    fetchContestSubmissions.mockImplementation(async function* () { yield submissions; });
 
     const res = await post(
       mode === 'direct'
@@ -126,6 +126,56 @@ describe('worker partitioning', () => {
 
     const detail = await request(harness.app).get(`/api/v1/analyses/${id}`).set('X-Api-Key', 'test-api-key').expect(200);
     expect(detail.body).not.toHaveProperty('starterCode');
+  });
+
+  /** Two copies in each of three partitions. */
+  const threePartitions = () => [
+    ...['p1', 'p2'].flatMap((problemRef) => cppWithBoilerplate(2).map((s) => ({ ...s, problemRef }))),
+    ...unrelatedPython(1).flatMap((s) => [s, s]).map((s) => ({ ...s, problemRef: 'p1' })),
+  ];
+
+  it('reads the sources of one partition at a time', async () => {
+    const id = await createAnalysis(threePartitions());
+    const find = vi.spyOn(SubmissionSnapshot, 'find');
+    await run(id);
+    const filters = find.mock.calls.map(([filter]) => filter!);
+    find.mockRestore();
+
+    const loaded = await Promise.all(filters.map((filter) => SubmissionSnapshot.find(filter).lean()));
+    expect(loaded.map((docs) => new Set(docs.map((d) => `${d.problemRef} ${d.language}`)).size)).toEqual([1, 1, 1]);
+  });
+
+  it('completes only once every partition is saved, and a retry leaves no duplicates', async () => {
+    const pairsOf = async (id: Types.ObjectId) =>
+      (await Pair.find({ analysisId: id }).lean()).map((p) => `${p.problemRef} ${p.a.userRef} ${p.b.userRef} ${p.maxSim}`).sort();
+    const reference = await createAnalysis(threePartitions());
+    await run(reference);
+    const expected = await pairsOf(reference);
+    expect(expected).toHaveLength(3);
+
+    const id = await createAnalysis(threePartitions());
+    // The first two partitions are written, then the connection fails.
+    let calls = 0;
+    const original = Pair.insertMany.bind(Pair) as (...args: unknown[]) => Promise<unknown>;
+    const failing = vi.spyOn(Pair, 'insertMany').mockImplementation(((...args: unknown[]) => {
+      calls += 1;
+      return calls === 3 ? Promise.reject(new Error('connection lost')) : original(...args);
+    }) as never);
+    try {
+      await expect(run(id)).rejects.toThrow('connection lost');
+    } finally {
+      failing.mockRestore();
+    }
+    const interrupted = (await Analysis.findById(id))!;
+    expect(interrupted.status).toBe('running');
+    expect(interrupted.progress).toBeLessThan(100);
+    expect(await pairsOf(id)).toHaveLength(2);
+
+    await run(id);
+    const final = (await Analysis.findById(id))!;
+    expect(final.status).toBe('completed');
+    expect(final.stats).toMatchObject({ submissions: 6, candidatePairs: 3, flaggedPairs: 3 });
+    expect(await pairsOf(id)).toEqual(expected);
   });
 
   it.each([

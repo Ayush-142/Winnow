@@ -74,3 +74,22 @@ export function generateCorpus(
 
   return { submissions, plantedPairs };
 }
+
+/**
+ * `groups` different edits of one program, each submitted `size` times. The
+ * edits are small, so every group resembles every other: the costliest shape
+ * for pair output. Mix with unrelated programs: on their own, what the groups
+ * share counts as a template.
+ */
+export function generateSimilarGroups(groups: number, size: number, totalLines = 200): SubmissionInput[] {
+  const base = generateSource(1, 0, totalLines);
+  const digits = Math.max(1, Math.ceil(Math.log(groups) / Math.log(STATEMENT_SHAPES.length)));
+  return Array.from({ length: groups }, (_, g) => {
+    // g written in base 6, one statement shape per digit: a different token stream for every group.
+    const edit = Array.from({ length: digits }, (_, d) =>
+      STATEMENT_SHAPES[Math.floor(g / STATEMENT_SHAPES.length ** d) % STATEMENT_SHAPES.length]!(totalLines + d, 1, 2),
+    );
+    const source = [...edit, base].join('\n');
+    return Array.from({ length: size }, (_, i) => ({ id: `g${g}-${i}`, language: 'cpp' as const, source }));
+  }).flat();
+}

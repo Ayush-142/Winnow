@@ -3,15 +3,15 @@ import request from 'supertest';
 import { startTestHarness, clearDatabase, type TestHarness } from './testHarness.js';
 import { Analysis } from '../../src/models/Analysis.js';
 import { SubmissionSnapshot } from '../../src/models/SubmissionSnapshot.js';
-import { MAX_CORPUS_SIZE } from '../../src/lib/limits.js';
+import { MAX_PARTITION_SIZE, MAX_TOTAL_SUBMISSIONS } from '../../src/lib/limits.js';
 
 // testHarness starts a real BullMQ worker, which will pick up the pull-mode
 // job enqueued below in the background regardless of what this test file
-// asserts. Mocked to resolve empty rather than hit the real (invalid)
+// asserts. Mocked to yield nothing rather than hit the real (invalid)
 // CODEARENA_BASE_URL placeholder - an empty result is a fast, deterministic
 // UnrecoverableError (see analysisWorker.ts), not a slow/flaky DNS failure.
 vi.mock('../../src/integrations/codearena.js', () => ({
-  fetchContestSubmissions: vi.fn().mockResolvedValue([]),
+  fetchContestSubmissions: vi.fn(async function* () {}),
 }));
 
 const validSubmission = { externalId: 'e1', userRef: 'u1', problemRef: 'p1', language: 'cpp', source: 'int main() { return 0; }' };
@@ -46,15 +46,38 @@ describe('POST /analyses validation', () => {
     expect(res.body.error.code).toBe('validation_error');
   });
 
-  it('rejects a corpus over the 1,250-submission cap', async () => {
-    expect(MAX_CORPUS_SIZE).toBe(1250); // measured, see docs/benchmarks.md - re-measure before raising it
-    const submissions = Array.from({ length: 1251 }, (_, i) => ({ ...validSubmission, externalId: `e${i}` }));
-    const res = await request(harness.app)
-      .post('/api/v1/analyses')
-      .set('X-Api-Key', 'test-api-key')
-      .send({ submissions })
-      .expect(422);
-    expect(res.body.error.code).toBe('validation_error');
+  // `size` submissions for each [problemRef, language].
+  const submissionsFor = (partitions: [string, string][], size: number) =>
+    partitions.flatMap(([problemRef, language]) =>
+      Array.from({ length: size }, (_, i) => ({ ...validSubmission, externalId: `${problemRef}-${language}-${i}`, problemRef, language })),
+    );
+  const post = (submissions: object[]) =>
+    request(harness.app).post('/api/v1/analyses').set('X-Api-Key', 'test-api-key').send({ submissions });
+
+  it('limits each (problemRef, language) to 1,250 submissions', async () => {
+    expect(MAX_PARTITION_SIZE).toBe(1250); // measured, see docs/benchmarks.md - re-measure before raising it
+    const res = await post(submissionsFor([['p1', 'cpp']], 1251)).expect(422);
+    expect(JSON.stringify(res.body.error)).toContain('p1');
+    expect(await Analysis.countDocuments()).toBe(0);
+  });
+
+  it('accepts more than 1,250 in total when no single partition exceeds it', async () => {
+    // Only what the route stores matters here; nothing needs to analyse it.
+    await harness.worker.pause();
+    try {
+      const res = await post(submissionsFor([['p1', 'cpp'], ['p1', 'python'], ['p2', 'cpp']], 1250)).expect(202);
+      expect(await SubmissionSnapshot.countDocuments({ analysisId: res.body.analysisId })).toBe(3750);
+      await harness.queue.remove(res.body.analysisId);
+    } finally {
+      harness.worker.resume();
+    }
+  });
+
+  it('limits the total as well', async () => {
+    const problems = Array.from({ length: Math.ceil(MAX_TOTAL_SUBMISSIONS / 1000) + 1 }, (_, i): [string, string] => [`p${i}`, 'cpp']);
+    const res = await post(submissionsFor(problems, 1000)).expect(422);
+    expect(JSON.stringify(res.body.error)).toContain('in total');
+    expect(await Analysis.countDocuments()).toBe(0);
   });
 
   it('rejects a pull-mode body missing contestId/problemIds', async () => {

@@ -11,9 +11,8 @@ import {
   DEFAULT_CORPUS_CAP_FRACTION,
 } from '@winnow/core';
 import { Analysis } from '../models/Analysis.js';
-import { SubmissionSnapshot } from '../models/SubmissionSnapshot.js';
 import { Pair, maxSimOf } from '../models/Pair.js';
-import { encodeSource } from '../lib/gzip.js';
+import { storeSnapshots } from '../lib/snapshots.js';
 import { ApiError } from '../lib/errors.js';
 import {
   DEFAULT_PAGE_SIZE,
@@ -26,7 +25,7 @@ import {
   encodeAnalysisCursor,
 } from '../lib/pagination.js';
 import { enqueueAnalysis, type AnalyzeJobData } from '../queue/queues.js';
-import { MAX_SUBMISSION_SIZE_BYTES, MAX_CORPUS_SIZE, MAX_STARTER_CODE_TOTAL_BYTES } from '../lib/limits.js';
+import { MAX_SUBMISSION_SIZE_BYTES, CorpusSizeCheck, MAX_STARTER_CODE_TOTAL_BYTES } from '../lib/limits.js';
 
 const languageSchema = z.enum(['cpp', 'python']);
 const sourceSchema = z
@@ -87,7 +86,18 @@ const directModeBodySchema = z.object({
   // Implied addition beyond §4.2's literal body shape - see phase plan.
   callbackUrl: callbackUrlSchema,
   starterCode: starterCodeSchema,
-  submissions: z.array(submissionSchema).min(1).max(MAX_CORPUS_SIZE),
+  submissions: z
+    .array(submissionSchema)
+    .min(1)
+    .superRefine((submissions, ctx) => {
+      const size = new CorpusSizeCheck();
+      for (const s of submissions) {
+        const message = size.add(s);
+        if (message === undefined) continue;
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message });
+        return;
+      }
+    }),
 });
 
 // Pull mode validates shape only and enqueues immediately - it does
@@ -167,19 +177,7 @@ export function createAnalysesRouter(queue: Queue<AnalyzeJobData>): Router {
         // Snapshot + gzip only - tokenCount/fingerprintCount are filled in
         // by the worker, keeping this handler fast (§3.1: queue-based
         // ingestion exists specifically so long-running work is async).
-        const snapshotDocs = submissions.map((s) => {
-          const { buffer, encoding } = encodeSource(s.source);
-          return {
-            analysisId: analysis._id,
-            externalId: s.externalId,
-            userRef: s.userRef,
-            problemRef: s.problemRef,
-            language: s.language,
-            source: buffer,
-            sourceEncoding: encoding,
-          };
-        });
-        await SubmissionSnapshot.insertMany(snapshotDocs);
+        await storeSnapshots(analysis._id, submissions);
 
         await enqueueAnalysis(queue, analysis._id.toString());
 
