@@ -3,7 +3,7 @@ import request from 'supertest';
 import { startTestHarness, clearDatabase, type TestHarness } from './testHarness.js';
 import { Analysis } from '../../src/models/Analysis.js';
 import { SubmissionSnapshot } from '../../src/models/SubmissionSnapshot.js';
-import { MAX_PARTITION_SIZE, MAX_TOTAL_SUBMISSIONS } from '../../src/lib/limits.js';
+import { MAX_PARTITION_SIZE, MAX_PROBLEM_IDS, MAX_STARTER_CODE_ENTRIES, MAX_TOTAL_SUBMISSIONS } from '../../src/lib/limits.js';
 
 // testHarness starts a real BullMQ worker, which will pick up the pull-mode
 // job enqueued below in the background regardless of what this test file
@@ -78,6 +78,68 @@ describe('POST /analyses validation', () => {
     const res = await post(submissionsFor(problems, 1000)).expect(422);
     expect(JSON.stringify(res.body.error)).toContain('in total');
     expect(await Analysis.countDocuments()).toBe(0);
+  });
+
+  describe('array lengths', () => {
+    const postBody = (body: object) => request(harness.app).post('/api/v1/analyses').set('X-Api-Key', 'test-api-key').send(body);
+    const pullBody = (problemIds: unknown[]) => ({ source: 'codearena', contestId: 'c1', problemIds });
+    const cases = [
+      {
+        field: 'submissions',
+        limit: 10_000,
+        message: 'corpus too large: more than 10000 submissions in total',
+        // 1,250 per problem, the most one partition may hold
+        entry: (i: number): unknown => ({ ...validSubmission, externalId: `e${i}`, problemRef: `p${Math.floor(i / 1250)}` }),
+        body: (submissions: unknown[]) => ({ submissions }),
+      },
+      {
+        field: 'starterCode',
+        limit: 200,
+        message: 'starterCode has more than 200 entries',
+        entry: (i: number): unknown => ({ problemRef: `p${i}`, language: 'cpp', source: 'int main() {}' }),
+        body: (starterCode: unknown[]) => ({ submissions: [validSubmission], starterCode }),
+      },
+      {
+        field: 'problemIds',
+        limit: 100,
+        message: 'problemIds has more than 100 entries',
+        entry: (i: number): unknown => `p${i}`,
+        body: pullBody,
+      },
+    ];
+
+    it('are the documented ones', () => {
+      expect([MAX_TOTAL_SUBMISSIONS, MAX_STARTER_CODE_ENTRIES, MAX_PROBLEM_IDS]).toEqual(cases.map((c) => c.limit));
+    });
+
+    it.each(cases)('accepts $limit $field', async ({ limit, entry, body }) => {
+      await harness.worker.pause(); // only the route's answer matters here
+      try {
+        const res = await postBody(body(Array.from({ length: limit }, (_, i) => entry(i)))).expect(202);
+        await harness.queue.remove(res.body.analysisId);
+      } finally {
+        harness.worker.resume();
+      }
+    });
+
+    // zod collects an issue for every bad entry, however many there are. A
+    // single message for a list of bad entries shows that it never saw them.
+    it.each(cases)('rejects one more than $limit $field without validating the entries', async ({ field, limit, message, entry, body }) => {
+      for (const makeEntry of [entry, () => 0]) {
+        const res = await postBody(body(Array.from({ length: limit + 1 }, (_, i) => makeEntry(i)))).expect(422);
+        expect(res.body.error).toEqual({
+          code: 'validation_error',
+          message: 'Invalid request body.',
+          details: { formErrors: [], fieldErrors: { [field]: [message] } },
+        });
+      }
+      expect(await Analysis.countDocuments()).toBe(0);
+    });
+
+    it('limits starterCode in pull mode too', async () => {
+      const res = await postBody({ ...pullBody(['p1']), starterCode: new Array(201).fill(0) }).expect(422);
+      expect(res.body.error.details.fieldErrors).toEqual({ starterCode: ['starterCode has more than 200 entries'] });
+    });
   });
 
   it('rejects a pull-mode body missing contestId/problemIds', async () => {

@@ -136,6 +136,11 @@ What gets past the detector, with measured examples:
   ([measurements](docs/detection-boundary.md#what-still-evades-detection)).
 - **Small corpora need starter code.** With fewer than 10 distinct
   submissions, a shared template is only removed if passed as `starterCode`.
+- **A caller with a valid key can exhaust the API's memory.** The body limit is
+  50 MB, which direct mode needs, and a crafted body (e.g. millions of `{}`)
+  takes many times its size once parsed. The array limits below apply only
+  after that. Requests without a valid key are refused before parsing, so give
+  keys only to callers you trust.
 - **Single-language matching only.** No cross-language detection (e.g. a
   C++ solution copied into Python) — out of scope for v1.
 - **Token-level matching can be evaded by real control-flow restructuring.**
@@ -203,7 +208,8 @@ POST /analyses
      or { source: "codearena", contestId, problemIds } # pull mode
   both also take: params?, callbackUrl?,
           starterCode?: [{ problemRef, language, source }]  # max 1 MB in total
-  limits: 1,250 submissions per problem and language, 10,000 in total
+  limits: 1,250 submissions per problem and language, 10,000 in total;
+          200 starterCode entries; 100 problemIds; 50 MB body
   → 202 { analysisId }
 
 GET  /analyses                    → paginated list; ?status=&cursor=&limit=

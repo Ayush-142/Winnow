@@ -25,7 +25,7 @@ import {
   encodeAnalysisCursor,
 } from '../lib/pagination.js';
 import { enqueueAnalysis, type AnalyzeJobData } from '../queue/queues.js';
-import { MAX_SUBMISSION_SIZE_BYTES, CorpusSizeCheck, MAX_STARTER_CODE_TOTAL_BYTES } from '../lib/limits.js';
+import { MAX_SUBMISSION_SIZE_BYTES, CorpusSizeCheck, MAX_STARTER_CODE_TOTAL_BYTES, findOverlongArrays } from '../lib/limits.js';
 
 const languageSchema = z.enum(['cpp', 'python']);
 const sourceSchema = z
@@ -137,6 +137,12 @@ export function createAnalysesRouter(queue: Queue<AnalyzeJobData>): Router {
     void (async () => {
       try {
         const body = req.body as Record<string, unknown>;
+
+        const overlong = findOverlongArrays(body);
+        if (overlong) {
+          // Same shape as zod's flatten() below.
+          throw new ApiError(422, 'validation_error', 'Invalid request body.', { formErrors: [], fieldErrors: overlong });
+        }
 
         if (body?.source === 'codearena') {
           const parsed = pullModeBodySchema.safeParse(req.body);
