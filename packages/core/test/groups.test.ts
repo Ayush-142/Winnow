@@ -109,6 +109,34 @@ describe('copies across groups', () => {
     expect(pairs.filter((p) => p.flagged)).toHaveLength((150 * 149) / 2);
   });
 
+  // Statements of random length at random lines of main(): no two copies are alike, and the edits interrupt matches.
+  function heavilyEditedCopies(count: number, edits: number): SubmissionInput[] {
+    const rand = seededRandom(4);
+    return Array.from({ length: count }, (_, i) => {
+      const lines = SOL02.trimEnd().split('\n');
+      const end = lines.length - 1;
+      const start = lines.findIndex((line) => line.includes('main(')) + 1;
+      for (let e = 0; e < edits; e++) {
+        const at = start + Math.floor(rand() * (end - start));
+        lines.splice(at, 0, `    ${randomStatement(rand, 3 + Math.floor(rand() * 8))}`);
+      }
+      return cpp(`copy${i}`, `${lines.join('\n')}\n`);
+    });
+  }
+
+  // Exact counts, as reported in docs/benchmarks.md. Fewer pairs flag as edits add up, but no copy escapes altogether.
+  it.each([
+    [1, 11_175],
+    [2, 10_872],
+    [3, 5_426],
+  ])('150 copies with %i edits each among 1,000: %i of 11,175 pairs flag, covering every copy', (edits, expected) => {
+    const result = analyzeCorpus([...unrelatedPrograms(850, 5), ...heavilyEditedCopies(150, edits)]);
+    const flagged = result.pairs.filter((p) => p.flagged);
+    expect(amongCopies(result).filter((p) => p.flagged)).toHaveLength(expected);
+    expect(flagged).toHaveLength(expected); // no unrelated program is accused
+    expect(new Set(flagged.flatMap((p) => [p.a, p.b])).size).toBe(150);
+  });
+
   it('an explicit corpusCap still overrides the size-relative default', () => {
     const result = analyzeCorpus([...unrelatedPrograms(850, 5), ...variantCopies(150)], { corpusCap: 1 });
     expect(amongCopies(result)).toEqual([]); // no hash held by two groups survives a cap of 1

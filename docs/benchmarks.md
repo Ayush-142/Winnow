@@ -45,6 +45,21 @@ corpus grew, until at n=1,000 it had removed nearly everything, copies
 included. Identical submissions now count as one group, and the cap is
 max(100, 20% of the groups).
 
+**150 differently edited copies among 1,000 submissions**
+(`packages/core/test/groups.test.ts`). Copies of one 22-line solution, each
+edited differently, among 850 unrelated programs. They form 11,175 pairs:
+
+| edits per copy | flagged pairs, before | flagged pairs, now | copies in a flagged pair, before | now | median similarity now |
+|---|---|---|---|---|---|
+| 1 statement at the end | 1 | **11,175** | 2 | **150** | 0.81 |
+| 1 at a random line | 4 | **11,175** | 7 | **150** | 0.68 |
+| 2 at random lines | 49 | **10,872** | 34 | **150** | 0.48 |
+| 3 at random lines | 96 | **5,426** | 72 | **150** | 0.35 |
+
+No unrelated program was flagged in any run. Pairs weaken with more edits because
+both sides were edited, each differently. Against the unedited original, every
+one of the 150 copies flags on its own, even with three edits.
+
 The project's acceptance gate (1,000 submissions in under 60s,
 single-threaded) is met. Earlier versions of this page had numbers from the
 deployment VM; they described the old algorithm and have been removed. The
