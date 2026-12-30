@@ -1,7 +1,7 @@
-# Shared image for both nakalchi-api and nakalchi-worker (docker-compose.prod.yml
+# Shared image for both winnow-api and winnow-worker (docker-compose.prod.yml
 # picks the entrypoint via `command:` - one build, two containers). Build context
 # is the monorepo root (see docker-compose.prod.yml's `build.context: .`), because
-# npm workspaces resolution and @nakalchi/core's own build both need the full repo,
+# npm workspaces resolution and @winnow/core's own build both need the full repo,
 # not just packages/service - same reason docker-compose.yml's dev-mode `command`
 # builds core first before starting the service.
 
@@ -18,12 +18,12 @@ COPY tsconfig.base.json tsconfig.json ./
 COPY packages/core packages/core
 COPY packages/service packages/service
 
-# @nakalchi/core resolves to ./dist/index.js (see its package.json's "main"/
+# @winnow/core resolves to ./dist/index.js (see its package.json's "main"/
 # "exports") and dist/ is gitignored with no prepare/postinstall hook - this
 # build step is the fix for the exact fresh-clone gap docker-compose.yml's
 # comments and BUGLOG.md already document for local dev.
-RUN npm run build --workspace=@nakalchi/core
-RUN npm run build --workspace=@nakalchi/service
+RUN npm run build --workspace=@winnow/core
+RUN npm run build --workspace=@winnow/service
 RUN npm prune --omit=dev
 
 FROM node:24-alpine
@@ -38,5 +38,5 @@ COPY --from=builder /app/packages/service/package.json ./packages/service/packag
 COPY --from=builder /app/packages/service/dist ./packages/service/dist
 
 # No default CMD - docker-compose.prod.yml sets `command:` per service
-# (nakalchi-api -> dist/server.js, nakalchi-worker -> dist/queue/analysisWorker.js),
+# (winnow-api -> dist/server.js, winnow-worker -> dist/queue/analysisWorker.js),
 # since this one image serves both.

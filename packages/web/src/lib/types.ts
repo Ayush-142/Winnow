@@ -1,4 +1,4 @@
-import type { Language, MatchRegion } from '@nakalchi/core';
+import type { Language, MatchRegion } from '@winnow/core';
 
 // Hand-written to mirror packages/service's actual route responses field
 // for field (confirmed by reading routes/analyses.ts and routes/pairs.ts

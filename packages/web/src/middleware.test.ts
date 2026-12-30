@@ -15,8 +15,8 @@ const passedThrough = (res: Response): boolean => res.headers.get('x-middleware-
 describe('Basic Auth middleware', () => {
   beforeEach(() => {
     vi.stubEnv('NODE_ENV', 'production');
-    vi.stubEnv('NAKALCHI_WEB_USERNAME', 'reviewer');
-    vi.stubEnv('NAKALCHI_WEB_PASSWORD', 'pä:ss word');
+    vi.stubEnv('WINNOW_WEB_USERNAME', 'reviewer');
+    vi.stubEnv('WINNOW_WEB_PASSWORD', 'pä:ss word');
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
   afterEach(() => {
@@ -51,7 +51,7 @@ describe('Basic Auth middleware', () => {
     expect((await visit('/', header)).status).toBe(401);
   });
 
-  it.each(['NAKALCHI_WEB_USERNAME', 'NAKALCHI_WEB_PASSWORD'])('refuses everyone in production if %s is missing', async (name) => {
+  it.each(['WINNOW_WEB_USERNAME', 'WINNOW_WEB_PASSWORD'])('refuses everyone in production if %s is missing', async (name) => {
     vi.stubEnv(name, '');
     expect((await visit('/')).status).toBe(503);
     expect((await visit('/', basic('reviewer:pä:ss word'))).status).toBe(503);
@@ -61,9 +61,9 @@ describe('Basic Auth middleware', () => {
   it('is open in development only while neither variable is set', async () => {
     vi.stubEnv('NODE_ENV', 'development');
     expect((await visit('/')).status).toBe(401);
-    vi.stubEnv('NAKALCHI_WEB_PASSWORD', '');
+    vi.stubEnv('WINNOW_WEB_PASSWORD', '');
     expect((await visit('/')).status).toBe(503);
-    vi.stubEnv('NAKALCHI_WEB_USERNAME', '');
+    vi.stubEnv('WINNOW_WEB_USERNAME', '');
     expect(passedThrough(await visit('/'))).toBe(true);
   });
 });

@@ -4,7 +4,7 @@ import { logger } from '../lib/logger.js';
 
 /**
  * Field names already renamed at the CodeArena boundary (see CodeArena's
- * GET /internal/contests/:id/submissions) to match Nakalchi's own
+ * GET /internal/contests/:id/submissions) to match Winnow's own
  * submissionSchema shape - externalId/userRef/problemRef/language/source.
  */
 export interface CodeArenaSubmission {

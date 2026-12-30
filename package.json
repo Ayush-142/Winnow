@@ -1,5 +1,5 @@
 {
-  "name": "nakalchi",
+  "name": "winnow",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -17,7 +17,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "typecheck": "tsc -b tsconfig.json && npm run typecheck --workspace=@nakalchi/web",
+    "typecheck": "tsc -b tsconfig.json && npm run typecheck --workspace=@winnow/web",
     "test": "npm run test --workspaces --if-present"
   },
   "devDependencies": {

@@ -1,4 +1,4 @@
-# Nakalchi
+# Winnow
 
 A source-code plagiarism detection engine for competitive programming
 judges, based on the Stanford winnowing algorithm (the algorithm behind
@@ -15,7 +15,7 @@ variables, reformatting, reordering functions, or changing literal values.
 Manual review doesn't scale — a single contest can produce hundreds of
 submissions per problem.
 
-Nakalchi answers one question efficiently and defensibly:
+Winnow answers one question efficiently and defensibly:
 
 > Given all accepted submissions for a problem, which pairs are so similar
 > that a human should review them — and exactly which regions match?
@@ -143,22 +143,22 @@ What gets past the detector, with measured examples:
   lowering the threshold to catch these would also raise false-positive risk
   against genuine solutions sharing ordinary idioms (`sol01~sol10` in the
   fixture corpus already sits at 0.30, a near-miss).
-- **No AI-generated-code detection.** Nakalchi detects textual/structural
+- **No AI-generated-code detection.** Winnow detects textual/structural
   similarity between submissions; it makes no claim about whether any given
   submission was AI-generated.
 - **CodeArena integration has three narrow, documented race windows** — all
   accepted as known at-least-once edges rather than bugs, none silent
   (every one logs on at least one side), verified against the actual
   handler code in both repos, not summarized from memory:
-  1. **Enqueue window.** Contest finalization never depends on Nakalchi
-     being reachable (verified for real with Nakalchi's
+  1. **Enqueue window.** Contest finalization never depends on Winnow
+     being reachable (verified for real with Winnow's
      containers stopped — CodeArena's finalization completed normally, the
      enqueue retried 3× with backoff and gave up cleanly). But finalization
      is a one-time atomic event: if the *enqueue itself* fails (e.g. Redis
      unreachable at that exact moment), nothing re-attempts it later —
      there's no admin "re-run integrity analysis" action.
   2. **Adapter window.** CodeArena's `worker/src/integrity.ts` POSTs to
-     Nakalchi, receives an `analysisId`, then writes
+     Winnow, receives an `analysisId`, then writes
      `contest.integrityAnalysis = {analysisId, ...}` and calls
      `contest.save()` with no intervening `await` between receiving the id
      and starting the write. If that worker process crashes in the
@@ -167,12 +167,12 @@ What gets past the detector, with measured examples:
      job's own duplicate-analysis guard (`if
      (contest.integrityAnalysis?.analysisId) skip`) only protects a retry
      *after* the save landed, so a crash before it causes the retry to
-     re-POST and creates one orphaned Nakalchi analysis whose id is never
+     re-POST and creates one orphaned Winnow analysis whose id is never
      attached to any contest.
   3. **Webhook window** (the mirror image). CodeArena's webhook receiver
      (`api/src/routes/internalWebhooks.ts`) looks up the contest by
      `analysisId` and deliberately returns `404` (not `503`) on no match —
-     Nakalchi's `webhooks/notify.ts` retries on any non-2xx response (3
+     Winnow's `webhooks/notify.ts` retries on any non-2xx response (3
      attempts total, 2s then 4s backoff between them, verified against its
      source), so a 404 gives window 2's race a second and third chance to
      resolve if the write is merely slow. But if window 2's write never
@@ -218,7 +218,7 @@ real timings below, from this machine, network-dependent so treat as an
 order of magnitude, not a guarantee):
 
 ```bash
-git clone <this-repo> nakalchi && cd nakalchi
+git clone <this-repo> winnow && cd winnow
 docker compose up -d          # mongo, redis, api, worker, web
 ```
 Real result: **~5m30s** from `docker compose up -d` to both `api`
@@ -233,7 +233,7 @@ its own `npm ci` first (a real gap found during this verification: the
 Docker stack alone isn't sufficient to run it):
 ```bash
 npm ci                                            # ~1m40s, fresh clone
-npm run seed-demo --workspace=@nakalchi/service
+npm run seed-demo --workspace=@winnow/service
 ```
 Real output:
 ```
@@ -264,4 +264,6 @@ I/O), `packages/service` (Express API + BullMQ worker), `packages/web`
 ## Production deployment
 
 `docker-compose.prod.yml` + `docs/deploy-runbook.md` (exact VM commands) +
-`docs/demo-script.md` (recording shot list).
+`docs/demo-script.md` (recording shot list). The project was formerly called
+Nakalchi; [docs/rename-migration.md](docs/rename-migration.md) covers moving the
+live deployment to the new name.

@@ -58,7 +58,7 @@ export const DEFAULT_MIN_SHARED_FINGERPRINTS = 5; // below this, a pair is never
 export const DEFAULT_FLAG_THRESHOLD = 0.35; // max(simAtoB, simBtoA) >= this -> flagged
 
 /**
- * Nakalchi-introduced parameters - ARCHITECTURE.md only names a corpusCap in
+ * Winnow-introduced parameters - ARCHITECTURE.md only names a corpusCap in
  * prose ("posting list length in [2, corpusCap]"), with no value.
  *
  * A fingerprint held by more than corpusCap groups is dropped, which bounds

@@ -7,7 +7,7 @@ import { Pair } from '../models/Pair.js';
 import type { AnalysisDoc } from '../models/Analysis.js';
 
 const MAX_ATTEMPTS = 3; // ARCHITECTURE.md: "3 retries with exponential backoff"
-const BACKOFF_BASE_MS = 2_000; // Nakalchi-introduced constant, same treatment as JOB_BACKOFF_BASE_MS
+const BACKOFF_BASE_MS = 2_000; // Winnow-introduced constant, same treatment as JOB_BACKOFF_BASE_MS
 
 function sign(body: string): string {
   return createHmac('sha256', env.WEBHOOK_SECRET).update(body).digest('hex');
@@ -44,7 +44,7 @@ function buildPayload(
 }
 
 /**
- * Signed (ARCHITECTURE.md: `X-Nakalchi-Signature: hmac-sha256(body, WEBHOOK_SECRET)`),
+ * Signed (`X-Winnow-Signature: hmac-sha256(body, WEBHOOK_SECRET)`),
  * 3 attempts with exponential backoff, outcomes written onto
  * `analysis.webhook` after every attempt.
  *
@@ -68,7 +68,13 @@ export async function deliverWebhook(analysis: HydratedDocument<AnalysisDoc>): P
     try {
       const response = await fetch(analysis.webhook.url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Nakalchi-Signature': signature },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Winnow-Signature': signature,
+          // Deprecated: the project's former name, which CodeArena still verifies.
+          // See docs/rename-migration.md for when it can go.
+          'X-Nakalchi-Signature': signature,
+        },
         body,
         signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
       });

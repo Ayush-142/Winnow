@@ -9,7 +9,7 @@ import {
   DEFAULT_MIN_SHARED_FINGERPRINTS,
   DEFAULT_CORPUS_CAP,
   DEFAULT_CORPUS_CAP_FRACTION,
-} from '@nakalchi/core';
+} from '@winnow/core';
 import { Analysis } from '../models/Analysis.js';
 import { SubmissionSnapshot } from '../models/SubmissionSnapshot.js';
 import { Pair, maxSimOf } from '../models/Pair.js';

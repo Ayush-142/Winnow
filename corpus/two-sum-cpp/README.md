@@ -1,7 +1,7 @@
 # corpus/two-sum-cpp — provenance
 
 ## What this is
-Fixture corpus for Nakalchi's accuracy test (ARCHITECTURE.md's
+Fixture corpus for Winnow's accuracy test (ARCHITECTURE.md's
 corpus-level pipeline test). Problem spec: PROBLEM.md.
 
 ## Provenance — read before citing accuracy numbers
@@ -10,7 +10,7 @@ as deliberately independent implementations, at the project author's
 request, outside of and independent from the sessions that implemented
 the matching engine. Diversity between sol01-sol10 is
 structural (different algorithms and idioms), not just cosmetic, because
-Nakalchi's normalization erases naming/formatting differences by design.
+Winnow's normalization erases naming/formatting differences by design.
 
 Implication: test results against this corpus demonstrate the engine's
 mechanics (genuine structural diversity scores low; mechanical disguises

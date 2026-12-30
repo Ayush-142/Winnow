@@ -3,14 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 describe('lib/api.ts', () => {
   beforeEach(() => {
     vi.resetModules();
-    process.env.NAKALCHI_API_BASE_URL = 'http://service.internal:3000';
-    process.env.NAKALCHI_API_KEY = 'the-secret-key';
+    process.env.WINNOW_API_BASE_URL = 'http://service.internal:3000';
+    process.env.WINNOW_API_KEY = 'the-secret-key';
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
-    delete process.env.NAKALCHI_API_BASE_URL;
-    delete process.env.NAKALCHI_API_KEY;
+    delete process.env.WINNOW_API_BASE_URL;
+    delete process.env.WINNOW_API_KEY;
   });
 
   it('attaches X-Api-Key on every request and hits the right URL', async () => {
@@ -66,8 +66,8 @@ describe('lib/api.ts', () => {
   });
 
   it('throws a clear error if server env vars are missing', async () => {
-    delete process.env.NAKALCHI_API_BASE_URL;
+    delete process.env.WINNOW_API_BASE_URL;
     const { getAnalysis } = await import('./api');
-    await expect(getAnalysis('x')).rejects.toThrow(/NAKALCHI_API_BASE_URL/);
+    await expect(getAnalysis('x')).rejects.toThrow(/WINNOW_API_BASE_URL/);
   });
 });

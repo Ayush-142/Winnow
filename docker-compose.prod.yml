@@ -1,15 +1,15 @@
-# Production topology for the single-VM deploy - Nakalchi joins CodeArena's
+# Production topology for the single-VM deploy - Winnow joins CodeArena's
 # EXISTING Azure VM and Docker network rather than getting its own (see
 # ARCHITECTURE.md §3.1's cost-driven "reuse the VM's Redis... separate Mongo
 # database" tradeoff, and docs/deploy-runbook.md for the full runbook).
 #
 # No mongo/redis services here - both are CodeArena's own already-running
 # containers on the shared `codearena` network (see the `networks:` block
-# below). Nakalchi uses a SEPARATE Mongo database (`Nakalchi`, via a
+# below). Winnow uses a SEPARATE Mongo database (`Winnow`, via a
 # dedicated scoped user - never CodeArena's root) on the same mongod, and a
-# namespaced Redis key prefix (`QUEUE_PREFIX=Nakalchi:`) on the same Redis.
+# namespaced Redis key prefix (`QUEUE_PREFIX=Winnow:`) on the same Redis.
 #
-# Service keys are deliberately `nakalchi-api`/`nakalchi-worker`/`nakalchi-web`,
+# Service keys are deliberately `winnow-api`/`winnow-worker`/`winnow-web`,
 # NOT `api`/`worker`/`web` - CodeArena's own docker-compose.prod.yml already
 # has unaliased services literally named `api` and `worker` on this same
 # network. Two containers registered under one DNS name on one network is a
@@ -33,14 +33,18 @@ networks:
     name: codearena_codearena
 
 services:
-  nakalchi-api:
+  winnow-api:
     build:
       context: .
       dockerfile: packages/service/Dockerfile
     command: ["node", "packages/service/dist/server.js"]
     restart: unless-stopped
     mem_limit: 160m
-    networks: [codearena]
+    networks:
+      codearena:
+        # Former service name, still used by CodeArena's config and Caddyfile.
+        # See docs/rename-migration.md for when it can go.
+        aliases: [nakalchi-api]
     env_file:
       - ./packages/service/.env.production
     logging:
@@ -49,7 +53,7 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  nakalchi-worker:
+  winnow-worker:
     build:
       context: .
       dockerfile: packages/service/Dockerfile
@@ -68,13 +72,17 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  nakalchi-web:
+  winnow-web:
     build:
       context: .
       dockerfile: packages/web/Dockerfile
     restart: unless-stopped
     mem_limit: 192m
-    networks: [codearena]
+    networks:
+      codearena:
+        # Former service name, still used by CodeArena's config and Caddyfile.
+        # See docs/rename-migration.md for when it can go.
+        aliases: [nakalchi-web]
     env_file:
       - ./packages/web/.env.production
     logging:

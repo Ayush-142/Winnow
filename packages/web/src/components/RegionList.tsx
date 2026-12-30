@@ -1,6 +1,6 @@
 'use client';
 
-import type { MatchRegion } from '@nakalchi/core';
+import type { MatchRegion } from '@winnow/core';
 import styles from './RegionList.module.css';
 
 export interface RegionListEntry {

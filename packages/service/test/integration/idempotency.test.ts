@@ -7,7 +7,7 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Job } from 'bullmq';
-import { DEFAULT_FLAG_THRESHOLD, DEFAULT_K, DEFAULT_W } from '@nakalchi/core';
+import { DEFAULT_FLAG_THRESHOLD, DEFAULT_K, DEFAULT_W } from '@winnow/core';
 import { startTestHarness, clearDatabase, type TestHarness } from './testHarness.js';
 import { Analysis } from '../../src/models/Analysis.js';
 import { SubmissionSnapshot } from '../../src/models/SubmissionSnapshot.js';

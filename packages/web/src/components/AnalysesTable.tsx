@@ -5,7 +5,7 @@ import { ProgressBar } from './ProgressBar';
 
 export function AnalysesTable({ analyses }: { analyses: AnalysisSummary[] }) {
   if (analyses.length === 0) {
-    return <p>No analyses yet. Run `npm run seed-demo --workspace=@nakalchi/service` to create one.</p>;
+    return <p>No analyses yet. Run `npm run seed-demo --workspace=@winnow/service` to create one.</p>;
   }
 
   return (

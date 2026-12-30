@@ -8,7 +8,7 @@ const sideRefSchema = new Schema(
   { _id: false },
 );
 
-// Exact 1:1 with @nakalchi/core's MatchRegion type - no field mapping needed.
+// Exact 1:1 with @winnow/core's MatchRegion type - no field mapping needed.
 const regionSchema = new Schema(
   {
     aStart: { type: Number, required: true },

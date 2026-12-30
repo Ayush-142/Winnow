@@ -1,6 +1,6 @@
-# Deploy runbook — Nakalchi on CodeArena's Azure VM
+# Deploy runbook — Winnow on CodeArena's Azure VM
 
-Nakalchi deploys onto CodeArena's *existing*
+Winnow deploys onto CodeArena's *existing*
 VM, joining its Docker network to reach CodeArena's already-running
 `mongo`/`redis` containers — not independent infrastructure (confirmed
 topology, see plan review). Every command below was actually run on the VM
@@ -9,14 +9,19 @@ captured at the time, not invented ahead of execution (ARCHITECTURE.md's
 no-fabricated-confirmations rule). Steps not yet run are marked "PENDING" with the command ready to
 go.
 
+**About names:** this project was called Nakalchi when it was first deployed.
+Instructions below use the new name; captured terminal output keeps the old
+one. The VM itself still runs under the old names until
+[rename-migration.md](rename-migration.md) has been carried out.
+
 **Deliberately unversioned files — this runbook is their only source of
-truth, not git.** Neither Nakalchi's nor CodeArena's git history will ever
+truth, not git.** Neither Winnow's nor CodeArena's git history will ever
 contain these; a future redeployment (new VM, disaster recovery, a second
 operator) has to recreate them from the commands recorded in the relevant
 step below, not from a `git pull`:
-- `~/Nakalchi/packages/service/.env.production`, `~/Nakalchi/packages/web/.env.production` (step 6/7)
-- `~/CodeArena/api/.env.production`, `~/CodeArena/worker/.env.production`, `~/CodeArena/.env.production` (their own pre-existing secrets, plus the Nakalchi-integration additions in step 7)
-- the Nakalchi scoped Mongo user's password (step 5)
+- `~/Winnow/packages/service/.env.production`, `~/Winnow/packages/web/.env.production` (step 6/7)
+- `~/CodeArena/api/.env.production`, `~/CodeArena/worker/.env.production`, `~/CodeArena/.env.production` (their own pre-existing secrets, plus the Winnow-integration additions in step 7)
+- the Winnow scoped Mongo user's password (step 5)
 - the DuckDNS updater script and its token (step 10a)
 
 ---
@@ -69,9 +74,9 @@ $ git status -sb
 fresh pull here again, don't assume — `git diff origin/main -- <files>`
 first to confirm they're a pure subset (only removals) before stashing.
 
-**Nakalchi** (`~/Nakalchi`) needed the GitHub repo made public first — the
+**Winnow** (`~/Winnow`) needed the GitHub repo made public first — the
 VM had no git credential configured and the repo was private (`curl -o
-/dev/null -w '%{http_code}' https://github.com/Ayush-142/Nakalchi` → `404`
+/dev/null -w '%{http_code}' https://github.com/Ayush-142/Winnow` → `404`
 before, `200` after). Offered a read-only SSH deploy-key alternative first;
 user chose to flip visibility instead.
 ```bash
@@ -84,7 +89,7 @@ $ git status -sb
 
 ---
 
-## 2. Real headroom — DONE (before any Nakalchi container existed)
+## 2. Real headroom — DONE (before any Winnow container existed)
 
 ```
 $ free -h
@@ -105,7 +110,7 @@ Real current usage across all 7 CodeArena services: ~815MB — well under
 their combined 2944m `mem_limit` reservation, so there's more slack in
 practice right now than the compose file's static "~0.9GB worst-case
 headroom" comment implies. That worst-case number (total mem_limit
-reservation vs. total RAM) is still the right one to size Nakalchi against,
+reservation vs. total RAM) is still the right one to size Winnow against,
 since CodeArena's containers can legitimately grow toward their limits
 under real load, not just sit at idle usage.
 
@@ -169,7 +174,7 @@ $ docker exec codearena-frontend-1 sh -c 'getent hosts api; getent hosts worker'
 172.19.0.8        worker  worker
 ```
 `api` and `worker` really do resolve as bare DNS names on this network —
-the rename to `nakalchi-api`/`nakalchi-worker`/`nakalchi-web` in
+the rename to `winnow-api`/`winnow-worker`/`winnow-web` in
 `docker-compose.prod.yml` was necessary, confirmed correct.
 
 ## 4. Confirm MongoDB version — DONE
@@ -183,14 +188,14 @@ since `routes/admin.ts`'s percentile calc is version-independent by design.
 
 ---
 
-## 5. Create Nakalchi's scoped Mongo user — DONE
+## 5. Create Winnow's scoped Mongo user — DONE
 
 ```bash
 docker exec -it codearena-mongo-1 mongosh -u <root-user> -p '<root-pass>' --authenticationDatabase admin \
-  --eval "db.getSiblingDB('Nakalchi').createUser({user:'nakalchi_svc', pwd:'<generated>', roles:[{role:'readWrite', db:'Nakalchi'}]})"
+  --eval "db.getSiblingDB('Winnow').createUser({user:'winnow_svc', pwd:'<generated>', roles:[{role:'readWrite', db:'Winnow'}]})"
 ```
 Root credentials (sourced from `~/CodeArena/.env.production` on the VM,
-never printed) used exactly once, to create this user — Nakalchi's own
+never printed) used exactly once, to create this user — Winnow's own
 `MONGO_URI` never carries root afterward. **Verified by an actual
 authenticated connection as the new user**, not just a non-error exit:
 ```
@@ -232,12 +237,12 @@ Verified none of the 3 CodeArena files had any pre-existing
 `NAKALCHI_*`/`INTEGRITY_*` keys before this (`grep` came back empty) —
 confirmed clean slate, no risk of appending duplicates.
 
-## 8. Deploy Nakalchi — DONE
+## 8. Deploy Winnow — DONE
 
 ```bash
-cd ~/Nakalchi
+cd ~/Winnow
 docker compose -f docker-compose.prod.yml build      # all 3 images built clean
-docker compose -f docker-compose.prod.yml up -d       # nakalchi-api/-worker/-web all started
+docker compose -f docker-compose.prod.yml up -d       # winnow-api/-worker/-web all started
 ```
 Verified live, not just "container running":
 ```
@@ -258,13 +263,13 @@ every submission. It now requires HTTP Basic Auth on every page, and **in
 production answers 503 to everyone until both variables are set** — so set
 them before starting the new image:
 ```bash
-cd ~/Nakalchi
+cd ~/Winnow
 openssl rand -hex 24   # -> the password; keep it in your password manager
 $EDITOR packages/web/.env.production
-#   NAKALCHI_WEB_USERNAME=<choose one, no colon>
-#   NAKALCHI_WEB_PASSWORD=<generated>
-docker compose -f docker-compose.prod.yml build nakalchi-web
-docker compose -f docker-compose.prod.yml up -d nakalchi-web
+#   WINNOW_WEB_USERNAME=<choose one, no colon>
+#   WINNOW_WEB_PASSWORD=<generated>
+docker compose -f docker-compose.prod.yml build winnow-web
+docker compose -f docker-compose.prod.yml up -d winnow-web
 ```
 Check all three cases:
 ```bash
@@ -281,7 +286,7 @@ who follow the deep link to a report will be asked for this login once.
 Pairs now store `maxSim`, which lists are sorted by. Older pairs lack it: they
 stay readable but sort last until this has run. Safe to repeat:
 ```bash
-docker compose -f docker-compose.prod.yml exec nakalchi-worker \
+docker compose -f docker-compose.prod.yml exec winnow-worker \
   node packages/service/dist/scripts/backfillMaxSim.js
 ```
 The API and worker also replace the old `simAtoB` index with the new ones when
@@ -335,7 +340,7 @@ nakalchi-ayush.duckdns.org {
 docker exec codearena-caddy-1 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
 ```
 Verified CodeArena's own site never dropped (`curl` before/after the
-reload both returned `200`), and Nakalchi's TLS + routing for real:
+reload both returned `200`), and Winnow's TLS + routing for real:
 ```
 $ curl -Iv --max-time 10 https://nakalchi-ayush.duckdns.org
 *  subject: CN=nakalchi-ayush.duckdns.org
@@ -394,21 +399,21 @@ $ ls -la ~/duckdns/duck.sh
 ## 11. In-situ bench — NEEDS A RERUN
 
 The bench run here during the first deployment measured the old matching
-algorithm, so its numbers were removed. `nakalchi-worker`'s 577 MB `mem_limit`
+algorithm, so its numbers were removed. `winnow-worker`'s 577 MB `mem_limit`
 came from it and is still in force: the current corpus limit of 1,250
 submissions was measured against that limit, but on a laptop
 (`docs/benchmarks.md`, "Worker capacity"). To check the VM's speed after the
 next deploy, run one large analysis and read `coreMs` in the worker's `matched`
 log line; it should stay under 15000:
 ```bash
-docker compose -f docker-compose.prod.yml logs nakalchi-worker | grep '"matched"'
+docker compose -f docker-compose.prod.yml logs winnow-worker | grep '"matched"'
 ```
 
 ## 12. Backup cron — DONE
 
 ```cron
-0 3 * * * docker exec codearena-mongo-1 mongodump -u nakalchi_svc -p '<pass>' --authenticationDatabase Nakalchi --db=Nakalchi --archive --gzip > /home/<user>/backups/nakalchi-$(date +\%Y\%m\%d).gz 2>>/home/<user>/backups/backup.log
-0 4 * * * find /home/<user>/backups/ -name 'nakalchi-*.gz' -mtime +14 -delete
+0 3 * * * docker exec codearena-mongo-1 mongodump -u winnow_svc -p '<pass>' --authenticationDatabase Winnow --db=Winnow --archive --gzip > /home/<user>/backups/winnow-$(date +\%Y\%m\%d).gz 2>>/home/<user>/backups/backup.log
+0 4 * * * find /home/<user>/backups/ -name 'winnow-*.gz' -mtime +14 -delete
 ```
 Installed via `crontab` (not `crontab -e`, non-interactive over SSH).
 Streamed directly to the host via stdout redirect — nothing written inside
@@ -417,10 +422,10 @@ the `mongo` container.
 **Restore, verified for real against the actual binary, not left
 untested:**
 ```bash
-cat /home/<user>/backups/nakalchi-YYYYMMDD.gz | \
-  docker exec -i codearena-mongo-1 mongorestore -u nakalchi_svc -p '<pass>' \
-  --authenticationDatabase Nakalchi --archive --gzip \
-  --nsInclude='Nakalchi.*' --drop
+cat /home/<user>/backups/winnow-YYYYMMDD.gz | \
+  docker exec -i codearena-mongo-1 mongorestore -u winnow_svc -p '<pass>' \
+  --authenticationDatabase Winnow --archive --gzip \
+  --nsInclude='Winnow.*' --drop
 ```
 Raw `.gz` piped straight in; `--gzip` does the single decompression itself
 (piping through `gunzip` first would double-decompress and fail).
@@ -439,7 +444,7 @@ restoring indexes for collection `Nakalchi.pairs`/`analyses`/`submission_snapsho
 0 document(s) restored successfully. 0 document(s) failed to restore.
 exit=0
 ```
-**Honest caveat:** the `Nakalchi` database is currently empty (no
+**Honest caveat:** the `Winnow` database is currently empty (no
 production analyses have run yet — only local dev ones) — 550-byte archive,
 0 documents. This fully verifies the mechanism (auth, gzip round-trip,
 `--nsInclude` namespace targeting, `--drop`, index metadata restore all
@@ -454,7 +459,7 @@ already proven correct here.
 **Real deployment bug found and fixed mid-smoke (see BUGLOG.md, "real
 deployment bug caught during smoke"):** `api`/`worker` had only ever been
 *restarted* (step 9), never *rebuilt*, so they were running a 2026-07-11
-image predating the entire Nakalchi integration. First test contest
+image predating the entire Winnow integration. First test contest
 (`test-integrity-smoke-20260719`, `6a5cba2589787c351635c283`) finalized on
 the stale image — real AC verdicts, real standings, but the integrity
 enqueue never ran (the code didn't exist yet in that image) and, being a
@@ -479,7 +484,7 @@ mocked), `endAt` passed, `GET .../leaderboard` finalized on the first call
 ```json
 "integrityAnalysis":{"analysisId":"6a5cbf7f9b125fbc8b1fa273","status":"completed","flaggedPairs":0,"topSimilarity":0,...}
 ```
-Cross-checked directly against Nakalchi's own API (bypassing CodeArena
+Cross-checked directly against Winnow's own API (bypassing CodeArena
 entirely): `GET /api/v1/analyses/6a5cbf7f9b125fbc8b1fa273` →
 `{"status":"completed","stats":{"submissions":2,"fingerprints":92,"candidatePairs":0,"flaggedPairs":0,"wallMs":383}}`.
 `flaggedPairs: 0` was accepted as expected at the time. It was in fact a bug:
@@ -508,7 +513,7 @@ deleted: 2 submissions removed, 2 users removed, 2 contests removed
 after:  0 bot users, 0 submissions, 0 test contests, 0 hints
         is-prime=false, two-sum=false, longest-increasing-subsequence=false
 ```
-Nakalchi's own analysis doc + pairs (`6a5cbf7f9b125fbc8b1fa273`) were
+Winnow's own analysis doc + pairs (`6a5cbf7f9b125fbc8b1fa273`) were
 **not** touched — kept as the acceptance evidence.
 
 **Admin password rotated** (last item, see BUGLOG.md's security-finding

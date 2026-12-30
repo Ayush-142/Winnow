@@ -18,8 +18,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import mongoose from 'mongoose';
-import { analyzeCorpus, DEFAULT_BASECODE_MAX_FREQ, DEFAULT_FLAG_THRESHOLD, DEFAULT_K, DEFAULT_W } from '@nakalchi/core';
-import type { SubmissionInput } from '@nakalchi/core';
+import { analyzeCorpus, DEFAULT_BASECODE_MAX_FREQ, DEFAULT_FLAG_THRESHOLD, DEFAULT_K, DEFAULT_W } from '@winnow/core';
+import type { SubmissionInput } from '@winnow/core';
 import { Analysis } from '../../src/models/Analysis.js';
 import { SubmissionSnapshot } from '../../src/models/SubmissionSnapshot.js';
 import { Pair } from '../../src/models/Pair.js';
@@ -99,13 +99,13 @@ function spawnWorker(): ReturnType<typeof spawn> {
 }
 
 async function main(): Promise<void> {
-  const mongoUri = process.env.MONGO_URI ?? 'mongodb://localhost:27017/Nakalchi';
+  const mongoUri = process.env.MONGO_URI ?? 'mongodb://localhost:27017/Winnow';
   const redisUrl = process.env.REDIS_URL ?? 'redis://localhost:6379';
   process.env.MONGO_URI = mongoUri;
   process.env.REDIS_URL = redisUrl;
   process.env.API_KEYS ??= 'chaos-script-key';
   process.env.WEBHOOK_SECRET ??= 'chaos-script-webhook-secret';
-  process.env.QUEUE_PREFIX ??= 'Nakalchi:';
+  process.env.QUEUE_PREFIX ??= 'Winnow:';
 
   console.log(`Connecting to Mongo (${mongoUri}) and Redis (${redisUrl})...`);
   await mongoose.connect(mongoUri);

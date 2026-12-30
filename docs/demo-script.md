@@ -14,7 +14,7 @@ Talking-head or slide, no terminal. Framing (ARCHITECTURE.md §1, condensed):
 > "Online judges face systematic cheating — contestants copy solutions and
 > disguise them by renaming variables, reformatting, reordering functions.
 > A single contest can produce hundreds of submissions per problem; manual
-> review doesn't scale. Nakalchi answers one question: given all accepted
+> review doesn't scale. Winnow answers one question: given all accepted
 > submissions for a problem, which pairs are so similar a human should
 > review them — and exactly which regions match? Built on the winnowing
 > algorithm from the paper behind MOSS."
@@ -23,7 +23,7 @@ Talking-head or slide, no terminal. Framing (ARCHITECTURE.md §1, condensed):
 
 Terminal:
 ```
-npm run seed-demo --workspace=@nakalchi/service
+npm run seed-demo --workspace=@winnow/service
 ```
 Real output to let land on screen (captured live):
 ```

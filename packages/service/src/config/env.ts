@@ -16,7 +16,7 @@ const envSchema = z.object({
     .refine((keys) => keys.length > 0, 'API_KEYS must contain at least one non-empty key'),
   WEBHOOK_SECRET: z.string().min(16, 'WEBHOOK_SECRET must be at least 16 characters'),
   // Architecture §3.1 already names this exact default value.
-  QUEUE_PREFIX: z.string().min(1).default('Nakalchi:'),
+  QUEUE_PREFIX: z.string().min(1).default('Winnow:'),
   // Not in §5's literal 5-var list, but an Express server obviously needs one.
   PORT: z.coerce.number().int().positive().default(3000),
   // Makes §3.1's "concurrency=1 per CPU" config-driven instead of hardcoded.

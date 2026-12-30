@@ -14,7 +14,7 @@ import {
   DEFAULT_K,
   DEFAULT_MIN_SHARED_FINGERPRINTS,
   DEFAULT_W,
-} from '@nakalchi/core';
+} from '@winnow/core';
 import { generateCorpus } from '../../core/bench/syntheticCorpus.js';
 import { encodeSource } from '../src/lib/gzip.js';
 import { connectMongo } from '../src/lib/mongo.js';

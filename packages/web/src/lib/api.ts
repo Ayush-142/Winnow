@@ -11,11 +11,11 @@ import type {
 
 /**
  * `import 'server-only'` above is the actual enforcement mechanism behind
- * the hard constraint that NAKALCHI_API_KEY never reaches the browser: if
+ * the hard constraint that WINNOW_API_KEY never reaches the browser: if
  * any "use client" component ever imports this module (directly or
  * transitively), `next build` fails at build time. This is the only
- * module in packages/web allowed to read NAKALCHI_API_KEY or call the
- * Nakalchi service - every page fetches through the functions below,
+ * module in packages/web allowed to read WINNOW_API_KEY or call the
+ * Winnow service - every page fetches through the functions below,
  * never `fetch` directly.
  */
 export class ApiClientError extends Error {
@@ -32,10 +32,10 @@ export class ApiClientError extends Error {
 }
 
 function getConfig(): { baseUrl: string; apiKey: string } {
-  const baseUrl = process.env.NAKALCHI_API_BASE_URL;
-  const apiKey = process.env.NAKALCHI_API_KEY;
+  const baseUrl = process.env.WINNOW_API_BASE_URL;
+  const apiKey = process.env.WINNOW_API_KEY;
   if (!baseUrl || !apiKey) {
-    throw new Error('NAKALCHI_API_BASE_URL and NAKALCHI_API_KEY must both be set as server-side env vars.');
+    throw new Error('WINNOW_API_BASE_URL and WINNOW_API_KEY must both be set as server-side env vars.');
   }
   return { baseUrl, apiKey };
 }

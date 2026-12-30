@@ -3,8 +3,8 @@ import { performance } from 'node:perf_hooks';
 import { Worker, UnrecoverableError, type Job } from 'bullmq';
 import mongoose, { type HydratedDocument } from 'mongoose';
 import type { Logger } from 'pino';
-import type { AnalysisResult, Language, PairScore, SubmissionInput } from '@nakalchi/core';
-import { analyzeCorpus, fingerprint, tokenizeCpp, tokenizePython } from '@nakalchi/core';
+import type { AnalysisResult, Language, PairScore, SubmissionInput } from '@winnow/core';
+import { analyzeCorpus, fingerprint, tokenizeCpp, tokenizePython } from '@winnow/core';
 import { env } from '../config/env.js';
 import { logger } from '../lib/logger.js';
 import { decodeSource, encodeSource } from '../lib/gzip.js';
@@ -17,7 +17,7 @@ import { Pair } from '../models/Pair.js';
 import { deliverWebhook } from '../webhooks/notify.js';
 import { ANALYZE_QUEUE_NAME, createRedisConnection, type AnalyzeJobData } from './queues.js';
 
-/** Nakalchi-introduced constant: progress-reporting granularity during the per-submission metadata pass (§5 item 4). */
+/** Winnow-introduced constant: progress-reporting granularity during the per-submission metadata pass (§5 item 4). */
 const PROGRESS_UPDATE_EVERY_N_SUBMISSIONS = 25;
 
 /** Pairs are converted and written this many at a time, so memory doesn't scale with a second copy of all of them. */

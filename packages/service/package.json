@@ -1,5 +1,5 @@
 {
-  "name": "@nakalchi/service",
+  "name": "@winnow/service",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -13,7 +13,7 @@
     "seed-demo": "tsx ../../scripts/seed-demo.ts"
   },
   "dependencies": {
-    "@nakalchi/core": "*",
+    "@winnow/core": "*",
     "bullmq": "^5",
     "dotenv": "^16",
     "express": "^5",
