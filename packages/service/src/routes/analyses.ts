@@ -300,7 +300,8 @@ export function createAnalysesRouter(queue: Queue<AnalyzeJobData>): Router {
           } catch {
             throw new ApiError(422, 'validation_error', 'Invalid cursor.');
           }
-          Object.assign(filter, buildSeekQuery(decoded));
+          // $and, not a merge: minSim's filter and the cursor's both use $or.
+          filter.$and = [buildSeekQuery(decoded)];
         }
 
         const pageSize = limit ?? DEFAULT_PAGE_SIZE;
