@@ -47,6 +47,22 @@ const statsSchema = new Schema(
   { _id: false },
 );
 
+// A partition whose pairs would have exceeded core's MAX_PAIRS_PER_PARTITION,
+// so that members of a copy group are paired with its representative only.
+const reducedPartitionSchema = new Schema(
+  {
+    problemRef: { type: String, required: true },
+    language: { type: String, enum: ['cpp', 'python'], required: true },
+    possiblePairs: { type: Number, required: true },
+    reportedPairs: { type: Number, required: true },
+    // Representative pairs dropped as well, least similar first.
+    omittedPairs: { type: Number, required: true },
+  },
+  { _id: false },
+);
+
+export type ReducedPartition = InferSchemaType<typeof reducedPartitionSchema>;
+
 // Implied addition beyond §4.1's literal schema text - needed because
 // ARCHITECTURE.md requires webhook delivery outcomes to be "logged on
 // the analysis doc" and there's nowhere else to put that. Delivery is
@@ -77,6 +93,7 @@ const analysisSchema = new Schema({
   progress: { type: Number, required: true, default: 0, min: 0, max: 100 },
   error: { type: String, required: false },
   stats: { type: statsSchema, required: true, default: () => ({}) },
+  reducedPartitions: { type: [reducedPartitionSchema], required: true, default: [] },
   // Pull-mode idempotency marker (plan review FIX 2): SubmissionSnapshot.insertMany
   // is not atomic, so a crash mid-insert can persist a partial prefix of docs. The worker's
   // pull-mode fetch stage (queue/analysisWorker.ts) only trusts existing snapshots as complete

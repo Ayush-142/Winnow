@@ -87,3 +87,12 @@ export const MIN_GROUPS_FOR_BASECODE_FREQ = 10;
  * output grows linearly with the group instead of quadratically.
  */
 export const MAX_FULLY_EXPANDED_GROUP = 100;
+
+/**
+ * Pairs reported per analyzeCorpus() call, which the service makes once per
+ * (problem, language) partition. Groups of up to MAX_FULLY_EXPANDED_GROUP are
+ * paired member by member, also with each other, so a few similar groups
+ * multiply: 12 groups of 100 give 719,400. When the full expansion would exceed
+ * this, groups of every size are reported through their representatives only.
+ */
+export const MAX_PAIRS_PER_PARTITION = 100_000;

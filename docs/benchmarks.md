@@ -94,15 +94,29 @@ were accepted, and 10,000 (59.5 MB) refused for their size.
 
 The corpus is `bench/syntheticCorpus.ts` at ~200 lines per file. The limit
 counts submissions, so files near the 256 KB per-file limit cost far more.
-Many mid-sized groups of near-identical copies are the other expensive case:
-groups of up to 100 are paired member by member, also with each other. With
-core alone in a 336 MB heap (Node's default in this container), 1,250
-submissions containing 8 such groups of 100 gave 398,825 pairs and passed; 12
-groups ran out of memory.
+
+**Similar groups of copies** used to be the case that broke it: groups of up to
+100 are paired member by member, also with each other, so their pairs
+multiply. `MAX_PAIRS_PER_PARTITION` (100,000, `packages/core/src/config.ts`)
+now caps that. The number of pairs is worked out from the group sizes first;
+if it exceeds the budget, each copy is paired with its group's representative
+only, and the analysis records it in `reducedPartitions`. Same container,
+1,250 submissions including the groups:
+
+| groups × copies | full expansion | before | now: pairs stored | peak RSS | core time | whole job |
+|---|---|---|---|---|---|---|
+| 12 × 100 | 719,400 | **out of memory** | 1,254 | 212–224 MB (2 runs) | 2.6–2.9s | 9–10s |
+| 4 × 100 | 79,800 (within budget) | not run | 79,800 | 230 MB | 2.0s | 18s |
+| 240 × 5 | 20,500 (within budget) | not run | 20,500 | 249 MB | 3.4s | 11s |
+
+Pairs are also built and stored 1,000 at a time now, so the two tables above
+measure slightly more than the current code: 1 × 1,250 takes 341 MB, and its
+`coreMs` no longer includes building regions.
 
 To repeat: start `docker compose`'s mongo and redis, run the worker image with
 `--memory 577m --memory-swap 577m`, then
-`npx tsx packages/service/bench/worker-capacity.ts <n>` with the same
+`npx tsx packages/service/bench/worker-capacity.ts <scenario>` (`1250`,
+`1250x8`, `similar:12x100`) with the same
 `MONGO_URI`/`REDIS_URL`. Peak RSS is `VmHWM` in the worker's `/proc/1/status`.
 
 ## Inverted index key representation (`bench/index-key.bench.ts`)

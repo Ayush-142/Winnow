@@ -76,11 +76,14 @@ Default parameters (`packages/core/src/config.ts`, single source of truth):
 That guarantee is about fingerprints, not about final results: the base-code
 filter and the `minShared` cut-off come after it and can drop a real match.
 
-Three rules keep simple tricks and mass copying from defeating the filter:
+These rules keep simple tricks and mass copying from defeating the filter:
 
 - Submissions with identical normalized tokens form one group, which counts
   once. A solution handed in 200 times is not mistaken for a template. Groups
   over 100 are reported as pairs with one representative, not all pairs.
+- At most 100,000 pairs are reported per problem and language. If there would be
+  more, every group is reported through its representative, and the analysis
+  says so (`reducedPartitions`).
 - The frequency rule needs at least 10 distinct submissions, and a second cap
   drops fingerprints held by more than max(100, 20%) of them.
 - In C++, empty statements and unused literal variables are removed first.
@@ -202,7 +205,7 @@ POST /analyses
   → 202 { analysisId }
 
 GET  /analyses                    → paginated list; ?status=&cursor=&limit=
-GET  /analyses/:id                → status, progress, stats
+GET  /analyses/:id                → status, progress, stats, reducedPartitions
 GET  /analyses/:id/pairs          → paginated, highest maxSim first;
                                     ?minSim=&flaggedOnly=&problemRef=
 GET  /pairs/:id                   → pair + regions + both full sources

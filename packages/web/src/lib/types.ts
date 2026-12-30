@@ -27,12 +27,22 @@ export interface AnalysisSummary {
   completedAt?: string;
 }
 
+/** A partition whose pairs were cut down to stay within the pair budget. */
+export interface ReducedPartition {
+  problemRef: string;
+  language: Language;
+  possiblePairs: number;
+  reportedPairs: number;
+  omittedPairs: number;
+}
+
 /** GET /analyses/:id shape. */
 export interface AnalysisDetail {
   analysisId: string;
   status: AnalysisStatus;
   progress: number;
   stats: AnalysisStats;
+  reducedPartitions: ReducedPartition[];
   error?: string;
   createdAt: string;
   startedAt?: string;

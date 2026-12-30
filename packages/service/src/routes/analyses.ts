@@ -284,6 +284,8 @@ export function createAnalysesRouter(queue: Queue<AnalyzeJobData>): Router {
           status: analysis.status,
           progress: analysis.progress,
           stats: analysis.stats,
+          // Absent on analyses from before the pair budget existed.
+          reducedPartitions: analysis.reducedPartitions ?? [],
           error: analysis.error,
           createdAt: analysis.createdAt,
           startedAt: analysis.startedAt,

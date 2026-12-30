@@ -3,8 +3,8 @@ import { performance } from 'node:perf_hooks';
 import { Worker, UnrecoverableError, type Job } from 'bullmq';
 import mongoose, { type HydratedDocument } from 'mongoose';
 import type { Logger } from 'pino';
-import type { AnalysisResult, Language, PairScore, SubmissionInput } from '@winnow/core';
-import { analyzeCorpus, fingerprint, tokenizeCpp, tokenizePython } from '@winnow/core';
+import type { Language, PairScore, SubmissionInput } from '@winnow/core';
+import { fingerprint, matchCorpus, tokenizeCpp, tokenizePython } from '@winnow/core';
 import { env } from '../config/env.js';
 import { logger } from '../lib/logger.js';
 import { decodeSource } from '../lib/gzip.js';
@@ -12,7 +12,7 @@ import { connectMongo } from '../lib/mongo.js';
 import { CorpusSizeCheck, MAX_SUBMISSION_SIZE_BYTES } from '../lib/limits.js';
 import { storeSnapshots } from '../lib/snapshots.js';
 import { fetchContestSubmissions } from '../integrations/codearena.js';
-import { Analysis, type AnalysisDoc } from '../models/Analysis.js';
+import { Analysis, type AnalysisDoc, type ReducedPartition } from '../models/Analysis.js';
 import { SubmissionSnapshot } from '../models/SubmissionSnapshot.js';
 import { Pair } from '../models/Pair.js';
 import { deliverWebhook } from '../webhooks/notify.js';
@@ -21,7 +21,7 @@ import { ANALYZE_QUEUE_NAME, createRedisConnection, type AnalyzeJobData } from '
 /** Submissions per metadata write and progress update; also how often the event loop gets to renew the job lock. */
 const METADATA_BATCH = 25;
 
-/** Pairs are converted and written this many at a time, so memory doesn't scale with a second copy of all of them. */
+/** Pairs are built and written this many at a time. */
 const PAIR_INSERT_BATCH = 1000;
 
 /**
@@ -86,6 +86,11 @@ interface PartitionTotals {
   flaggedPairs: number;
 }
 
+interface PartitionResult extends PartitionTotals {
+  /** Set if the pair budget cut the output down, see core's MAX_PAIRS_PER_PARTITION. */
+  reduced?: ReducedPartition;
+}
+
 async function listPartitions(analysisId: mongoose.Types.ObjectId): Promise<Partition[]> {
   const rows = await SubmissionSnapshot.aggregate<{ _id: { problemRef: string; language: Language }; size: number }>([
     { $match: { analysisId } },
@@ -108,14 +113,14 @@ async function analyzePartition(
   { problemRef, language, size }: Partition,
   log: Logger,
   onProgress: (fractionDone: number) => Promise<void>,
-): Promise<PartitionTotals> {
+): Promise<PartitionResult> {
   const { params } = analysis;
   // _id order is insertion order, which decides who represents a group of copies.
   const snapshots = await SubmissionSnapshot.find({ analysisId: analysis._id, problemRef, language }).sort({ _id: 1 }).lean();
   const userRefs = new Map(snapshots.map((s) => [String(s._id), s.userRef]));
 
   // --- Stage 1: per-submission metadata (tokenCount/fingerprintCount) ---
-  // Redundant with what analyzeCorpus does internally (approved tradeoff, see
+  // Redundant with what core does internally (approved tradeoff, see
   // phase plan's "Core boundary check").
   const submissions: SubmissionInput[] = [];
   let fingerprintsTotal = 0;
@@ -134,7 +139,7 @@ async function analyzePartition(
 
   // --- Stage 2: matching ---
   const coreStartedAt = performance.now();
-  const result: AnalysisResult = analyzeCorpus(submissions, {
+  const { stats, pairs } = matchCorpus(submissions, {
     k: params.k,
     w: params.w,
     basecodeMaxFreq: params.basecodeMaxFreq,
@@ -150,7 +155,7 @@ async function analyzePartition(
 
   // Synchronous, so it blocks BullMQ's lock renewal: must stay well under the 30s lock (see MAX_PARTITION_SIZE).
   const coreMs = Math.round(performance.now() - coreStartedAt);
-  log.info({ problemRef, language, submissions: size, pairs: result.pairs.length, coreMs }, 'matched');
+  log.info({ problemRef, language, submissions: size, pairs: stats.candidatePairs, coreMs }, 'matched');
 
   const toPairDoc = (p: PairScore) => ({
     analysisId: analysis._id,
@@ -165,16 +170,35 @@ async function analyzePartition(
     flagged: p.flagged,
     regions: p.regions,
   });
-  for (let i = 0; i < result.pairs.length; i += PAIR_INSERT_BATCH) {
+  let flaggedPairs = 0;
+  let batch: ReturnType<typeof toPairDoc>[] = [];
+  const saveBatch = async () => {
     // lean: these come straight from core, so skip building a Mongoose document for each.
-    await Pair.insertMany(result.pairs.slice(i, i + PAIR_INSERT_BATCH).map(toPairDoc), { lean: true });
+    if (batch.length > 0) await Pair.insertMany(batch, { lean: true });
+    batch = [];
+  };
+  // Core builds each pair as it is asked for, so only one batch is in memory at a time.
+  for (const pair of pairs) {
+    if (pair.flagged) flaggedPairs += 1;
+    batch.push(toPairDoc(pair));
+    if (batch.length === PAIR_INSERT_BATCH) await saveBatch();
   }
+  await saveBatch();
   await onProgress(1);
 
   return {
     fingerprints: fingerprintsTotal,
-    candidatePairs: result.stats.candidatePairs,
-    flaggedPairs: result.pairs.filter((p) => p.flagged).length,
+    candidatePairs: stats.candidatePairs,
+    flaggedPairs,
+    reduced: stats.representativesOnly
+      ? {
+          problemRef,
+          language,
+          possiblePairs: stats.possiblePairs,
+          reportedPairs: stats.candidatePairs,
+          omittedPairs: stats.omittedPairs,
+        }
+      : undefined,
   };
 }
 
@@ -230,16 +254,18 @@ export async function processAnalyzeJob(job: Job<AnalyzeJobData>): Promise<void>
     await Pair.deleteMany({ analysisId: analysis._id });
 
     const totals: PartitionTotals = { fingerprints: 0, candidatePairs: 0, flaggedPairs: 0 };
+    const reducedPartitions: ReducedPartition[] = [];
     let submissionsDone = 0;
     for (const partition of partitions) {
-      const partitionTotals = await analyzePartition(analysis, partition, log, async (fraction) => {
+      const result = await analyzePartition(analysis, partition, log, async (fraction) => {
         analysis.progress = Math.min(99, Math.round(((submissionsDone + fraction * partition.size) / submissionsTotal) * 99));
         await analysis.save();
       });
       submissionsDone += partition.size;
-      totals.fingerprints += partitionTotals.fingerprints;
-      totals.candidatePairs += partitionTotals.candidatePairs;
-      totals.flaggedPairs += partitionTotals.flaggedPairs;
+      totals.fingerprints += result.fingerprints;
+      totals.candidatePairs += result.candidatePairs;
+      totals.flaggedPairs += result.flaggedPairs;
+      if (result.reduced) reducedPartitions.push(result.reduced);
     }
 
     // Every partition is stored by now; flip the status last.
@@ -248,6 +274,7 @@ export async function processAnalyzeJob(job: Job<AnalyzeJobData>): Promise<void>
     analysis.status = 'completed';
     analysis.progress = 100;
     analysis.stats = { submissions: submissionsTotal, ...totals, wallMs };
+    analysis.set('reducedPartitions', reducedPartitions);
     analysis.completedAt = new Date();
     await analysis.save();
 

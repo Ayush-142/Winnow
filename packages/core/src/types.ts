@@ -85,11 +85,21 @@ export interface PairScore {
   regions: MatchRegion[];
 }
 
+export interface AnalysisStats {
+  submissions: number;
+  /** Pairs reported. */
+  candidatePairs: number;
+  /** Every pair of submissions, similar or not: n(n-1)/2. */
+  fullPairCount: number;
+  /** Pairs the full expansion gives; more than candidatePairs only if representativesOnly. */
+  possiblePairs: number;
+  /** The full expansion exceeded maxPairs, so members appear only in a pair with their group's representative. */
+  representativesOnly: boolean;
+  /** Representative pairs left out, least similar first, because even those exceeded maxPairs. */
+  omittedPairs: number;
+}
+
 export interface AnalysisResult {
   pairs: PairScore[];
-  stats: {
-    submissions: number;
-    candidatePairs: number;
-    fullPairCount: number;
-  };
+  stats: AnalysisStats;
 }

@@ -16,8 +16,10 @@ export default defineConfig({
       'server-only': path.resolve(dirname, '../../node_modules/server-only/empty.js'),
     },
   },
+  // tsconfig says jsx: preserve, for Next to compile; Vitest has to do it itself.
+  esbuild: { jsx: 'automatic' },
   test: {
     environment: 'node',
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.{ts,tsx}'],
   },
 });

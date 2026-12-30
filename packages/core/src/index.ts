@@ -11,6 +11,7 @@ export type {
   MatchRegion,
   PairScore,
   AnalysisResult,
+  AnalysisStats,
 } from './types.js';
 export type { Tokenizer } from './tokenize/Tokenizer.js';
 export { tokenizeCpp } from './tokenize/cpp.js';
@@ -24,6 +25,7 @@ export {
   DEFAULT_FLAG_THRESHOLD,
   DEFAULT_CORPUS_CAP,
   DEFAULT_CORPUS_CAP_FRACTION,
+  MAX_PAIRS_PER_PARTITION,
 } from './config.js';
-export { fingerprint, analyzeCorpus } from './pipeline.js';
-export type { FingerprintParams, AnalyzeCorpusOptions } from './pipeline.js';
+export { fingerprint, analyzeCorpus, matchCorpus } from './pipeline.js';
+export type { FingerprintParams, AnalyzeCorpusOptions, CorpusMatches } from './pipeline.js';
