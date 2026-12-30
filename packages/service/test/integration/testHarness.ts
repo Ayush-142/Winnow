@@ -36,6 +36,9 @@ export async function startTestHarness(): Promise<TestHarness> {
   const redis = new Redis(process.env.REDIS_URL!, { maxRetriesPerRequest: null });
   const queue = createAnalyzeQueue(redis);
   const worker = startAnalysisWorker();
+  // A fast test file could otherwise tear down while these are still connecting,
+  // which surfaces as an unhandled "Connection is closed".
+  await Promise.all([queue.waitUntilReady(), worker.waitUntilReady()]);
 
   const app = createApp({ queue, redis });
 

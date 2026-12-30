@@ -1,5 +1,5 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import { Pair } from '../models/Pair.js';
+import { Pair, maxSimOf } from '../models/Pair.js';
 import { SubmissionSnapshot } from '../models/SubmissionSnapshot.js';
 import { decodeSource } from '../lib/gzip.js';
 import { ApiError } from '../lib/errors.js';
@@ -33,23 +33,22 @@ export function createPairsRouter(): Router {
           problemRef: pair.problemRef,
           simAtoB: pair.simAtoB,
           simBtoA: pair.simBtoA,
+          maxSim: maxSimOf(pair),
           sharedFingerprints: pair.sharedFingerprints,
           longestRegionTokens: pair.longestRegionTokens,
           flagged: pair.flagged,
           regions: pair.regions,
-          // InferSchemaType infers Buffer-typed fields as the BSON driver's
-          // `Binary` type, but Mongoose's .lean() actually returns a real
-          // Buffer at runtime - a known type-vs-runtime mismatch, hence the
-          // double cast (TS's own suggested workaround for this case).
           a: {
             userRef: pair.a.userRef,
+            copies: pair.a.copies,
             language: snapA.language,
-            source: decodeSource(snapA.source as unknown as Buffer, snapA.sourceEncoding as 'utf8' | 'gzip'),
+            source: decodeSource(snapA.source, snapA.sourceEncoding),
           },
           b: {
             userRef: pair.b.userRef,
+            copies: pair.b.copies,
             language: snapB.language,
-            source: decodeSource(snapB.source as unknown as Buffer, snapB.sourceEncoding as 'utf8' | 'gzip'),
+            source: decodeSource(snapB.source, snapB.sourceEncoding),
           },
         });
       } catch (err) {

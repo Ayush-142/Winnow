@@ -1,4 +1,4 @@
-import type { Language, MatchRegion } from '@nakalchi/core';
+import type { Language, MatchRegion } from '@winnow/core';
 
 // Hand-written to mirror packages/service's actual route responses field
 // for field (confirmed by reading routes/analyses.ts and routes/pairs.ts
@@ -11,6 +11,10 @@ export interface AnalysisStats {
   fingerprints: number;
   candidatePairs: number;
   flaggedPairs: number;
+  /** Groups of identical submissions; absent on results stored before these were recorded. */
+  copyGroups?: number;
+  copiedSubmissions?: number;
+  largestCopyGroup?: number;
   wallMs: number;
 }
 
@@ -27,12 +31,22 @@ export interface AnalysisSummary {
   completedAt?: string;
 }
 
+/** A partition whose pairs were cut down to stay within the pair budget. */
+export interface ReducedPartition {
+  problemRef: string;
+  language: Language;
+  possiblePairs: number;
+  reportedPairs: number;
+  omittedPairs: number;
+}
+
 /** GET /analyses/:id shape. */
 export interface AnalysisDetail {
   analysisId: string;
   status: AnalysisStatus;
   progress: number;
   stats: AnalysisStats;
+  reducedPartitions: ReducedPartition[];
   error?: string;
   createdAt: string;
   startedAt?: string;
@@ -47,6 +61,8 @@ export interface PaginatedAnalyses {
 export interface PairSideRef {
   snapshotId: string;
   userRef: string;
+  /** Submissions identical to this one, itself included; absent on older results. */
+  copies?: number;
 }
 
 /** GET /analyses/:id/pairs row shape - `regions` is deliberately projected out server-side. */
@@ -56,6 +72,8 @@ export interface PairListItem {
   b: PairSideRef;
   simAtoB: number;
   simBtoA: number;
+  /** max(simAtoB, simBtoA): what lists are sorted by and flagging is decided on. */
+  maxSim: number;
   sharedFingerprints: number;
   longestRegionTokens: number;
   flagged: boolean;
@@ -68,6 +86,8 @@ export interface PaginatedPairs {
 
 export interface PairDetailSide {
   userRef: string;
+  /** Submissions identical to this one, itself included; absent on older results. */
+  copies?: number;
   language: Language;
   source: string;
 }
@@ -79,6 +99,8 @@ export interface PairDetail {
   problemRef: string;
   simAtoB: number;
   simBtoA: number;
+  /** max(simAtoB, simBtoA): what lists are sorted by and flagging is decided on. */
+  maxSim: number;
   sharedFingerprints: number;
   longestRegionTokens: number;
   flagged: boolean;

@@ -3,7 +3,7 @@ import Link from 'next/link';
 import './globals.css';
 
 export const metadata = {
-  title: 'Nakalchi — Reports',
+  title: 'Winnow — Reports',
   description: 'Plagiarism detection analysis reports',
 };
 
@@ -19,7 +19,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           }}
         >
           <Link href="/" style={{ color: 'var(--text)', fontWeight: 700, fontSize: '1rem' }}>
-            Nakalchi Reports
+            Winnow Reports
           </Link>
           <Link href="/admin" style={{ color: 'var(--text)', marginLeft: '1rem', fontSize: '0.9rem' }}>
             Admin

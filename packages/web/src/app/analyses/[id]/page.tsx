@@ -5,6 +5,8 @@ import { StatusBadge } from '../../../components/StatusBadge';
 import { ProgressBar } from '../../../components/ProgressBar';
 import { AutoRefresh } from '../../../components/AutoRefresh';
 import { FilterBar } from '../../../components/FilterBar';
+import { CopyGroupSummary } from '../../../components/CopyGroupSummary';
+import { ReducedNotice } from '../../../components/ReducedNotice';
 import { PairTable } from '../../../components/PairTable';
 import { Pagination } from '../../../components/Pagination';
 
@@ -79,6 +81,9 @@ export default async function AnalysisDetailPage({
             {analysis.stats.submissions} submissions · {analysis.stats.candidatePairs} candidate pairs ·{' '}
             {analysis.stats.flaggedPairs} flagged · {analysis.stats.wallMs}ms
           </p>
+
+          <CopyGroupSummary stats={analysis.stats} />
+          <ReducedNotice partitions={analysis.reducedPartitions} />
 
           <FilterBar flaggedOnly={flaggedOnly} minSim={minSim} problemRef={problemRef} />
 

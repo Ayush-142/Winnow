@@ -6,7 +6,8 @@ export const DEFAULT_PAGE_SIZE = 50;
 export const MAX_PAGE_SIZE = 200;
 
 export interface PairCursor {
-  simAtoB: number;
+  /** null once the listing has reached pairs stored before maxSim existed. */
+  maxSim: number | null;
   id: string;
 }
 
@@ -21,29 +22,28 @@ export function decodeCursor(raw: string): PairCursor {
   } catch {
     throw new Error('invalid cursor');
   }
-  if (
-    typeof parsed !== 'object' ||
-    parsed === null ||
-    typeof (parsed as Record<string, unknown>).simAtoB !== 'number' ||
-    typeof (parsed as Record<string, unknown>).id !== 'string'
-  ) {
+  const { maxSim, id } = (parsed ?? {}) as Record<string, unknown>;
+  if ((typeof maxSim !== 'number' && maxSim !== null) || typeof id !== 'string') {
     throw new Error('invalid cursor');
   }
-  return parsed as PairCursor;
+  return { maxSim, id };
 }
 
 /**
- * Seek-method predicate for (simAtoB desc, _id asc) pagination.
+ * Seek-method predicate for (maxSim desc, _id asc) pagination.
  *
- * Required fix from plan review: a bare `{ simAtoB: { $lt: cursor.simAtoB } }`
+ * Required fix from plan review: a bare `{ maxSim: { $lt: cursor.maxSim } }`
  * is wrong under ties - it would skip every row that shares the cursor's
- * exact simAtoB value but sorts after it by _id. The correct predicate is
+ * exact maxSim value but sorts after it by _id. The correct predicate is
  * the compound OR below.
+ *
+ * Documents without maxSim sort last (Mongo orders missing below any number),
+ * and `$lt` never matches them, hence the explicit null branch.
  */
 export function buildSeekQuery(cursor: PairCursor): Record<string, unknown> {
-  return {
-    $or: [{ simAtoB: { $lt: cursor.simAtoB } }, { simAtoB: cursor.simAtoB, _id: { $gt: new Types.ObjectId(cursor.id) } }],
-  };
+  const tied = { maxSim: cursor.maxSim, _id: { $gt: new Types.ObjectId(cursor.id) } };
+  if (cursor.maxSim === null) return tied;
+  return { $or: [{ maxSim: { $lt: cursor.maxSim } }, { maxSim: null }, tied] };
 }
 
 // Sanctioned gap-fill (see routes/analyses.ts's GET /analyses):

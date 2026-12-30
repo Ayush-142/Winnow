@@ -123,6 +123,13 @@ describe('analyzeCorpus: corpus-level pipeline test (corpus/two-sum-cpp)', () =>
     expect(falsePositives, JSON.stringify(falsePositives, null, 2)).toEqual([]);
   });
 
+  it('the 16 files without evasions give exactly 17 flagged pairs, and no genuine pair scores above 0.30', () => {
+    const { pairs } = analyzeCorpus(submissions.filter((s) => !s.id.startsWith('evasion_')));
+    expect(pairs.filter((p) => p.flagged)).toHaveLength(17);
+    const genuine = pairs.filter((p) => p.a.startsWith('sol') && p.b.startsWith('sol'));
+    expect(Math.max(...genuine.map((p) => Math.max(p.simAtoB, p.simBtoA)))).toBeCloseTo(0.3, 10);
+  });
+
   it('(sol02, var_f): a region on the var_f side falls within the banner-marked lifted block', () => {
     const pair = findPair(result.pairs, 'sol02', 'var_f');
     expect(pair).toBeDefined();

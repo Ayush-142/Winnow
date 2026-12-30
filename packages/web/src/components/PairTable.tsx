@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import type { PairListItem } from '../lib/types';
+import { CopiesTag } from './CopiesTag';
 import { SimilarityBadge } from './SimilarityBadge';
 import styles from './PairTable.module.css';
 
@@ -23,8 +24,14 @@ export function PairTable({ pairs }: { pairs: PairListItem[] }) {
       <tbody>
         {pairs.map((pair) => (
           <tr key={pair.id}>
-            <td>{pair.a.userRef}</td>
-            <td>{pair.b.userRef}</td>
+            <td>
+              {pair.a.userRef}
+              <CopiesTag copies={pair.a.copies} />
+            </td>
+            <td>
+              {pair.b.userRef}
+              <CopiesTag copies={pair.b.copies} />
+            </td>
             <td>
               <SimilarityBadge label="A→B" value={pair.simAtoB} />
             </td>

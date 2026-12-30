@@ -26,10 +26,10 @@ export function createApp(deps: AppDeps): Express {
   // Unauthenticated, outside /api/v1 - read by load balancers/orchestrators, not API callers.
   app.use(createHealthRouter(deps.redis));
 
-  app.use(express.json({ limit: MAX_BODY_SIZE_BYTES }));
-
   const apiRouter = Router();
   apiRouter.use(apiKeyAuth);
+  // After the key check: parsing a body can take many times its size in memory.
+  apiRouter.use(express.json({ limit: MAX_BODY_SIZE_BYTES }));
   apiRouter.use(createAnalysesRouter(deps.queue));
   apiRouter.use(createPairsRouter());
   apiRouter.use(createAdminRouter());

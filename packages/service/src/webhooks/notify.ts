@@ -1,21 +1,28 @@
 import { createHmac } from 'node:crypto';
 import type { HydratedDocument } from 'mongoose';
 import { env } from '../config/env.js';
+import { OUTBOUND_TIMEOUT_MS } from '../lib/limits.js';
 import { logger } from '../lib/logger.js';
 import { Pair } from '../models/Pair.js';
 import type { AnalysisDoc } from '../models/Analysis.js';
 
-const MAX_ATTEMPTS = 3; // ARCHITECTURE.md: "3 retries with exponential backoff"
-const BACKOFF_BASE_MS = 2_000; // Nakalchi-introduced constant, same treatment as JOB_BACKOFF_BASE_MS
+export const MAX_ATTEMPTS = 3; // ARCHITECTURE.md: "3 retries with exponential backoff"
+const BACKOFF_BASE_MS = 2_000; // Winnow-introduced constant, same treatment as JOB_BACKOFF_BASE_MS
 
 function sign(body: string): string {
   return createHmac('sha256', env.WEBHOOK_SECRET).update(body).digest('hex');
 }
 
 async function computeTopSimilarity(analysisId: unknown): Promise<number> {
-  const top = await Pair.findOne({ analysisId }).sort({ simAtoB: -1 }).lean();
+  const top = await Pair.findOne({ analysisId }).sort({ maxSim: -1 }).lean();
   if (!top) return 0;
-  return Math.max(top.simAtoB, top.simBtoA);
+  if (typeof top.maxSim === 'number') return top.maxSim;
+  // Re-delivery for an analysis from before maxSim was stored: nothing to sort by.
+  const [computed] = await Pair.aggregate<{ top: number }>([
+    { $match: { analysisId: top.analysisId } },
+    { $group: { _id: null, top: { $max: { $max: ['$simAtoB', '$simBtoA'] } } } },
+  ]);
+  return computed?.top ?? 0;
 }
 
 function buildPayload(
@@ -37,7 +44,7 @@ function buildPayload(
 }
 
 /**
- * Signed (ARCHITECTURE.md: `X-Nakalchi-Signature: hmac-sha256(body, WEBHOOK_SECRET)`),
+ * Signed (`X-Winnow-Signature: hmac-sha256(body, WEBHOOK_SECRET)`),
  * 3 attempts with exponential backoff, outcomes written onto
  * `analysis.webhook` after every attempt.
  *
@@ -61,8 +68,15 @@ export async function deliverWebhook(analysis: HydratedDocument<AnalysisDoc>): P
     try {
       const response = await fetch(analysis.webhook.url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Nakalchi-Signature': signature },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Winnow-Signature': signature,
+          // Deprecated: the project's former name, which CodeArena still verifies.
+          // See docs/rename-migration.md for when it can go.
+          'X-Nakalchi-Signature': signature,
+        },
         body,
+        signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
       });
 
       analysis.webhook.attempts = attempt;

@@ -28,11 +28,11 @@ jobs:
       # startup validation - the service package's tests connect directly
       # to mongodb-memory-server's own dynamically-assigned URI instead of
       # going through this value.
-      MONGO_URI: "mongodb://localhost:27017/nakalchi-ci-placeholder"
+      MONGO_URI: "mongodb://localhost:27017/winnow-ci-placeholder"
       REDIS_URL: "redis://localhost:6379"
       API_KEYS: "ci-test-api-key"
       WEBHOOK_SECRET: "ci-test-webhook-secret-value"
-      QUEUE_PREFIX: "Nakalchi:"
+      QUEUE_PREFIX: "Winnow:"
     steps:
       - uses: actions/checkout@v4
 

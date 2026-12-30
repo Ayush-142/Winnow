@@ -33,7 +33,8 @@ export interface Hash64 {
 export interface Fingerprint {
   hash: Hash64;
   /**
-   * 0-based index into the Token[] stream the k-gram starts at. For byte
+   * 0-based index into the Token[] stream the k-gram starts at (for C++, the
+   * stream after cleanCppTokens(), not the raw tokenizer output). For byte
    * offsets, look up tokens[position].startByte / tokens[position + k -
    * 1].endByte - not duplicated here.
    */
@@ -71,6 +72,13 @@ export interface MatchRegion {
 export interface PairScore {
   a: string;
   b: string;
+  /**
+   * How many submissions, this one included, are identical to A (or B) after
+   * normalization. The number of pairs doesn't tell: 100 copies give 4,950, but
+   * 101 only 100, because larger groups are paired with one representative.
+   */
+  copiesA: number;
+  copiesB: number;
   /** |FP(A) ∩ FP(B)| / |FP(A)| - asymmetric containment, ARCHITECTURE.md §2. */
   simAtoB: number;
   /** |FP(A) ∩ FP(B)| / |FP(B)|. */
@@ -84,11 +92,25 @@ export interface PairScore {
   regions: MatchRegion[];
 }
 
+export interface AnalysisStats {
+  submissions: number;
+  /** Pairs reported. */
+  candidatePairs: number;
+  /** Every pair of submissions, similar or not: n(n-1)/2. */
+  fullPairCount: number;
+  /** Pairs the full expansion gives; more than candidatePairs only if representativesOnly. */
+  possiblePairs: number;
+  /** The full expansion exceeded maxPairs, so members appear only in a pair with their group's representative. */
+  representativesOnly: boolean;
+  /** Representative pairs left out, least similar first, because even those exceeded maxPairs. */
+  omittedPairs: number;
+  /** Groups of two or more identical submissions, how many submissions are in one, and the size of the largest. */
+  copyGroups: number;
+  copiedSubmissions: number;
+  largestCopyGroup: number;
+}
+
 export interface AnalysisResult {
   pairs: PairScore[];
-  stats: {
-    submissions: number;
-    candidatePairs: number;
-    fullPairCount: number;
-  };
+  stats: AnalysisStats;
 }

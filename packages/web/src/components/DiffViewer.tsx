@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { MatchRegion } from '@nakalchi/core';
+import type { MatchRegion } from '@winnow/core';
 import { mapByteOffsetsToUtf16 } from '../lib/byteOffsets';
 import { buildHighlightSpans, pickHighestTokenRegion, type HighlightRegion, type HighlightSpan } from '../lib/highlightSpans';
 import { RegionList, type RegionListEntry } from './RegionList';

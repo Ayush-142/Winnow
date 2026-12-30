@@ -40,4 +40,30 @@ describe('API key auth', () => {
       expect([200, 503]).toContain(res.status);
     });
   });
+
+  // Parsing costs far more memory than the body's own size, so it is only done for callers with a key.
+  const postMalformed = (path: string) =>
+    request(harness.app).post(path).set('Content-Type', 'application/json').send('{"submissions": [');
+
+  it.each([
+    ['no key', undefined],
+    ['a wrong key', 'not-the-right-key'],
+  ])('answers 401 to a request with %s without parsing its body', async (_, key) => {
+    for (const path of ['/api/v1/analyses', '/api/v1/no-such-route']) {
+      const req = postMalformed(path);
+      if (key !== undefined) req.set('X-Api-Key', key);
+      const res = await req.expect(401);
+      expect(res.body.error.code).toBe('unauthorized');
+    }
+  });
+
+  it('does not parse bodies outside /api/v1 either, where no key is asked for', async () => {
+    await postMalformed('/healthz').expect(404);
+    await postMalformed('/anything').expect(404);
+  });
+
+  it('still parses the body of a request with a valid key', async () => {
+    const res = await request(harness.app).post('/api/v1/analyses').set('X-Api-Key', 'test-api-key').send({ submissions: 'x' }).expect(422);
+    expect(res.body.error.details.fieldErrors).toHaveProperty('submissions');
+  });
 });

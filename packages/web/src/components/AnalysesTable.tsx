@@ -5,7 +5,7 @@ import { ProgressBar } from './ProgressBar';
 
 export function AnalysesTable({ analyses }: { analyses: AnalysisSummary[] }) {
   if (analyses.length === 0) {
-    return <p>No analyses yet. Run `npm run seed-demo --workspace=@nakalchi/service` to create one.</p>;
+    return <p>No analyses yet. Run `npm run seed-demo --workspace=@winnow/service` to create one.</p>;
   }
 
   return (
@@ -18,6 +18,7 @@ export function AnalysesTable({ analyses }: { analyses: AnalysisSummary[] }) {
           <th>Submissions</th>
           <th>Candidate pairs</th>
           <th>Flagged</th>
+          <th>Largest copy group</th>
           <th>Created</th>
         </tr>
       </thead>
@@ -36,6 +37,7 @@ export function AnalysesTable({ analyses }: { analyses: AnalysisSummary[] }) {
             <td>{a.stats.submissions}</td>
             <td>{a.stats.candidatePairs}</td>
             <td>{a.stats.flaggedPairs}</td>
+            <td>{a.stats.largestCopyGroup || '–'}</td>
             <td>{new Date(a.createdAt).toLocaleString()}</td>
           </tr>
         ))}

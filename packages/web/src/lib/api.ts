@@ -1,4 +1,6 @@
 import 'server-only';
+import { headers } from 'next/headers';
+import { checkBasicAuth, loginConfig } from './basicAuth';
 import type {
   AdminStats,
   AnalysisDetail,
@@ -11,11 +13,11 @@ import type {
 
 /**
  * `import 'server-only'` above is the actual enforcement mechanism behind
- * the hard constraint that NAKALCHI_API_KEY never reaches the browser: if
+ * the hard constraint that WINNOW_API_KEY never reaches the browser: if
  * any "use client" component ever imports this module (directly or
  * transitively), `next build` fails at build time. This is the only
- * module in packages/web allowed to read NAKALCHI_API_KEY or call the
- * Nakalchi service - every page fetches through the functions below,
+ * module in packages/web allowed to read WINNOW_API_KEY or call the
+ * Winnow service - every page fetches through the functions below,
  * never `fetch` directly.
  */
 export class ApiClientError extends Error {
@@ -32,12 +34,23 @@ export class ApiClientError extends Error {
 }
 
 function getConfig(): { baseUrl: string; apiKey: string } {
-  const baseUrl = process.env.NAKALCHI_API_BASE_URL;
-  const apiKey = process.env.NAKALCHI_API_KEY;
+  const baseUrl = process.env.WINNOW_API_BASE_URL;
+  const apiKey = process.env.WINNOW_API_KEY;
   if (!baseUrl || !apiKey) {
-    throw new Error('NAKALCHI_API_BASE_URL and NAKALCHI_API_KEY must both be set as server-side env vars.');
+    throw new Error('WINNOW_API_BASE_URL and WINNOW_API_KEY must both be set as server-side env vars.');
   }
   return { baseUrl, apiKey };
+}
+
+/**
+ * Everything the UI shows comes through request() with the server's own API
+ * key, so the visitor's login is checked here too, not only in middleware: if
+ * that is ever bypassed or misconfigured, no data is fetched.
+ */
+async function requireLogin(): Promise<void> {
+  const result = await checkBasicAuth((await headers()).get('authorization'), loginConfig());
+  if (result === 'misconfigured') throw new ApiClientError(503, 'login_not_configured', 'Login is not configured.');
+  if (result !== 'allowed') throw new ApiClientError(401, 'unauthorized', 'Authentication required.');
 }
 
 // Deliberately `object`, not an indexed Record type: the concrete params
@@ -46,6 +59,7 @@ function getConfig(): { baseUrl: string; apiKey: string } {
 // requires it even when structurally compatible - `object` sidesteps that
 // without needing a cast at every call site.
 async function request<T>(path: string, params?: object): Promise<T> {
+  await requireLogin();
   const { baseUrl, apiKey } = getConfig();
   const url = new URL(path, baseUrl);
   if (params) {

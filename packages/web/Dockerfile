@@ -1,5 +1,5 @@
 # Build context is the monorepo root (see docker-compose.prod.yml) - npm
-# workspaces resolution and @nakalchi/core's own build both need the full repo.
+# workspaces resolution and @winnow/core's own build both need the full repo.
 
 FROM node:24-alpine AS builder
 WORKDIR /app
@@ -14,16 +14,16 @@ COPY tsconfig.base.json tsconfig.json ./
 COPY packages/core packages/core
 COPY packages/web packages/web
 
-# Same fresh-clone fix as packages/service/Dockerfile - @nakalchi/core must
+# Same fresh-clone fix as packages/service/Dockerfile - @winnow/core must
 # be built before Next can resolve it.
-RUN npm run build --workspace=@nakalchi/core
+RUN npm run build --workspace=@winnow/core
 
-# NAKALCHI_API_BASE_URL/NAKALCHI_API_KEY are read server-side at REQUEST time
+# WINNOW_API_BASE_URL/WINNOW_API_KEY are read server-side at REQUEST time
 # (packages/web/src/lib/api.ts's getConfig(), gated behind `import 'server-only'`)
 # - not NEXT_PUBLIC_* vars, so they are NOT baked in here. They're supplied at
-# container runtime via docker-compose.prod.yml's nakalchi-web `environment:`,
+# container runtime via docker-compose.prod.yml's winnow-web `environment:`,
 # same as docker-compose.yml already does for local dev.
-RUN npm run build --workspace=@nakalchi/web
+RUN npm run build --workspace=@winnow/web
 
 FROM node:24-alpine
 WORKDIR /app

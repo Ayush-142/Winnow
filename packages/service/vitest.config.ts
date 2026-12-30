@@ -9,7 +9,7 @@ export default defineConfig({
     alias: {
       // Point straight at core's source (not dist/) so editing core and
       // re-running service's tests never depends on a build step in between.
-      '@nakalchi/core': path.resolve(dirname, '../core/src/index.ts'),
+      '@winnow/core': path.resolve(dirname, '../core/src/index.ts'),
     },
   },
   test: {
@@ -24,11 +24,11 @@ export default defineConfig({
     // REDIS_URL must point at a real Redis (docker-compose locally, a
     // GitHub Actions service in CI) - BullMQ isn't reasonably fakeable.
     env: {
-      MONGO_URI: 'mongodb://localhost:27017/nakalchi-test-placeholder',
+      MONGO_URI: 'mongodb://localhost:27017/winnow-test-placeholder',
       REDIS_URL: process.env.REDIS_URL ?? 'redis://localhost:6379',
       API_KEYS: 'test-api-key',
       WEBHOOK_SECRET: 'test-webhook-secret-value',
-      QUEUE_PREFIX: 'NakalchiTest:',
+      QUEUE_PREFIX: 'WinnowTest:',
       // Pull mode: never actually dialed in tests - fetchContestSubmissions is
       // mocked wherever pull mode is exercised. Placeholder to satisfy
       // config/env.ts's fail-fast validation, same posture as MONGO_URI above.

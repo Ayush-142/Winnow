@@ -10,6 +10,15 @@ export interface DirectionalScore {
   sharedFingerprints: number;
 }
 
+/** Both directions from the distinct shared count and each side's distinct count. */
+export function containment(shared: number, sizeA: number, sizeB: number): DirectionalScore {
+  return {
+    simAtoB: sizeA === 0 ? 0 : shared / sizeA,
+    simBtoA: sizeB === 0 ? 0 : shared / sizeB,
+    sharedFingerprints: shared,
+  };
+}
+
 /**
  * ARCHITECTURE.md §2's exact formula: sim(A→B) = |FP(A) ∩ FP(B)| / |FP(A)|,
  * both directions - deliberately asymmetric (a small submission fully
@@ -31,9 +40,5 @@ export function scorePair(fingerprintsA: readonly Fingerprint[], fingerprintsB: 
     if (setB.has(key)) shared++;
   }
 
-  return {
-    simAtoB: setA.size === 0 ? 0 : shared / setA.size,
-    simBtoA: setB.size === 0 ? 0 : shared / setB.size,
-    sharedFingerprints: shared,
-  };
+  return containment(shared, setA.size, setB.size);
 }

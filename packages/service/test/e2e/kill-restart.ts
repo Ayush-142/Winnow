@@ -7,19 +7,20 @@
  * Requires real Mongo + Redis already running (e.g. `docker compose up -d
  * mongo redis`). Does NOT require the API container - creates the
  * analysis directly via Mongoose + the queue module, then spawns the
- * WORKER as a real child process, SIGKILLs it mid-run, respawns it, and
+ * WORKER as a real child process, SIGKILLs it while it is storing pairs, respawns it, and
  * asserts the analysis reaches `completed` with exactly the pair count an
  * uninterrupted reference run of the same corpus would produce (computed
  * in-process via core's own analyzeCorpus, independent of the service).
  *
  * Usage: npx tsx packages/service/test/e2e/kill-restart.ts
  */
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import mongoose from 'mongoose';
-import { analyzeCorpus, DEFAULT_BASECODE_MAX_FREQ, DEFAULT_FLAG_THRESHOLD, DEFAULT_K, DEFAULT_W } from '@nakalchi/core';
-import type { SubmissionInput } from '@nakalchi/core';
+import { analyzeCorpus, DEFAULT_BASECODE_MAX_FREQ, DEFAULT_FLAG_THRESHOLD, DEFAULT_K, DEFAULT_W } from '@winnow/core';
+import type { SubmissionInput } from '@winnow/core';
 import { Analysis } from '../../src/models/Analysis.js';
 import { SubmissionSnapshot } from '../../src/models/SubmissionSnapshot.js';
 import { Pair } from '../../src/models/Pair.js';
@@ -80,32 +81,30 @@ async function waitForCondition(check: () => Promise<boolean>, timeoutMs: number
   throw new Error(`timed out waiting for: ${label}`);
 }
 
-function spawnWorker(): ReturnType<typeof spawn> {
-  // Windows: `npx` resolves to `npx.cmd`, and spawning a .cmd file
-  // directly (even by naming it explicitly) fails with EINVAL without
-  // shell involvement - .cmd/.bat aren't real executables, they require
-  // the command interpreter. shell:true is required here; passing the WHOLE
-  // invocation as one string (not a separate args array) is the
-  // recommended safe pattern - it sidesteps shell:true's argument-escaping
-  // pitfall entirely (there's nothing to mis-escape), and there's no
-  // external/attacker-controlled input in this command regardless.
-  const child = spawn(`npx tsx "${workerEntry}"`, {
-    cwd: repoRoot,
-    env: process.env,
-    stdio: 'inherit',
-    shell: true,
-  });
+const workers: ChildProcess[] = [];
+
+function spawnWorker(): ChildProcess {
+  // Node itself, not npx or a shell: killing one of those leaves the actual worker running on Windows.
+  const child = spawn(process.execPath, ['--import', 'tsx', workerEntry], { cwd: repoRoot, env: process.env, stdio: 'inherit' });
+  workers.push(child);
   return child;
 }
 
+async function killHard(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit');
+  child.kill('SIGKILL');
+  await exited;
+}
+
 async function main(): Promise<void> {
-  const mongoUri = process.env.MONGO_URI ?? 'mongodb://localhost:27017/Nakalchi';
+  const mongoUri = process.env.MONGO_URI ?? 'mongodb://localhost:27017/Winnow';
   const redisUrl = process.env.REDIS_URL ?? 'redis://localhost:6379';
   process.env.MONGO_URI = mongoUri;
   process.env.REDIS_URL = redisUrl;
   process.env.API_KEYS ??= 'chaos-script-key';
   process.env.WEBHOOK_SECRET ??= 'chaos-script-webhook-secret';
-  process.env.QUEUE_PREFIX ??= 'Nakalchi:';
+  process.env.QUEUE_PREFIX ??= 'Winnow:';
 
   console.log(`Connecting to Mongo (${mongoUri}) and Redis (${redisUrl})...`);
   await mongoose.connect(mongoUri);
@@ -142,30 +141,28 @@ async function main(): Promise<void> {
   console.log('Spawning worker (attempt 1)...');
   let worker = spawnWorker();
 
-  console.log('Waiting for the analysis to start running...');
-  await waitForCondition(
-    async () => {
-      const doc = await Analysis.findById(analysis._id);
-      return doc?.status === 'running' && doc.progress > 0;
-    },
-    20_000,
-    'analysis to reach status=running with progress>0',
-  );
+  console.log('Waiting for the first pairs to be stored...');
+  await waitForCondition(async () => (await Pair.countDocuments({ analysisId: analysis._id })) > 0, 90_000, 'the first pairs');
 
-  console.log('Analysis is running - SIGKILLing the worker mid-run...');
-  worker.kill('SIGKILL');
-  await wait(500);
+  console.log('SIGKILLing the worker in the middle of storing pairs...');
+  await killHard(worker);
+  const partial = await Pair.countDocuments({ analysisId: analysis._id });
+  const interrupted = await Analysis.findById(analysis._id);
+  console.log(`At the kill: status=${interrupted?.status}, ${partial} pairs stored.`);
+  if (interrupted?.status !== 'running' || partial >= reference.pairs.length) {
+    throw new Error('the kill came too late to test anything');
+  }
 
   console.log('Respawning worker (attempt 2, simulating restart)...');
   worker = spawnWorker();
 
-  console.log('Waiting for the analysis to reach a terminal status...');
+  console.log('Waiting for the analysis to reach a terminal status (its 30s job lock has to expire first)...');
   await waitForCondition(
     async () => {
       const doc = await Analysis.findById(analysis._id);
       return doc?.status === 'completed' || doc?.status === 'failed';
     },
-    60_000,
+    180_000,
     'analysis to reach completed/failed after restart',
   );
 
@@ -175,7 +172,7 @@ async function main(): Promise<void> {
   console.log(`Final status: ${final?.status}`);
   console.log(`Final pair count: ${finalPairs.length} (reference: ${reference.pairs.length})`);
 
-  worker.kill('SIGTERM');
+  await killHard(worker);
 
   if (final?.status !== 'completed') {
     throw new Error(`Expected status=completed, got ${final?.status} (error: ${final?.error})`);
@@ -184,7 +181,12 @@ async function main(): Promise<void> {
     throw new Error(`Pair count mismatch after kill+restart: got ${finalPairs.length}, expected ${reference.pairs.length}`);
   }
 
-  console.log('PASS: kill-and-restart produced exactly-once results (pair count matches the uninterrupted reference run).');
+  const distinct = new Set(finalPairs.map((p) => `${String(p.a.snapshotId)} ${String(p.b.snapshotId)}`)).size;
+  if (distinct !== finalPairs.length) {
+    throw new Error(`${finalPairs.length - distinct} duplicate pairs after kill+restart`);
+  }
+
+  console.log('PASS: kill-and-restart produced exactly-once results (same pair count as the uninterrupted reference run, no duplicates).');
 
   await queue.close();
   redis.disconnect();
@@ -192,7 +194,8 @@ async function main(): Promise<void> {
   process.exit(0);
 }
 
-main().catch((err: unknown) => {
+main().catch(async (err: unknown) => {
+  await Promise.all(workers.map(killHard));
   console.error('FAIL:', err);
   process.exit(1);
 });

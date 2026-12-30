@@ -7,6 +7,15 @@ export interface FilterOptions {
   starterCodeFingerprints?: readonly (readonly Fingerprint[])[];
 }
 
+/** Every fingerprint of the starter code; subtracted regardless of frequency. */
+export function buildStarterCodeSet(starterCodeFingerprints: readonly (readonly Fingerprint[])[] = []): Set<string> {
+  const keys = new Set<string>();
+  for (const fingerprints of starterCodeFingerprints) {
+    for (const f of fingerprints) keys.add(fingerprintKey(f.hash));
+  }
+  return keys;
+}
+
 /**
  * Builds the exclusion set of hash keys to drop before indexing, per
  * ARCHITECTURE.md's base-code filter - PLUS corpusCap folded into the same
@@ -21,7 +30,9 @@ export interface FilterOptions {
  * or if it appears in any starterCode fingerprint set (subtracted outright).
  *
  * "docFreq" here is DISTINCT-SUBMISSION count, not raw occurrence count -
- * a hash appearing twice within one submission still counts once.
+ * a hash appearing twice within one submission still counts once. The
+ * pipeline passes one entry per group of identical submissions, so there a
+ * "submission" is a group.
  */
 export function buildExclusionSet(
   fingerprintsBySubmission: ReadonlyMap<string, readonly Fingerprint[]>,
@@ -37,19 +48,11 @@ export function buildExclusionSet(
   }
 
   const totalSubmissions = fingerprintsBySubmission.size;
-  const exclusion = new Set<string>();
+  const exclusion = buildStarterCodeSet(options.starterCodeFingerprints);
 
   for (const [key, count] of docFreq) {
     if (count / totalSubmissions > options.basecodeMaxFreq || count > options.corpusCap) {
       exclusion.add(key);
-    }
-  }
-
-  if (options.starterCodeFingerprints) {
-    for (const fingerprints of options.starterCodeFingerprints) {
-      for (const f of fingerprints) {
-        exclusion.add(fingerprintKey(f.hash));
-      }
     }
   }
 

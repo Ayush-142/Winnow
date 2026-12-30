@@ -1,4 +1,5 @@
 import type { PairDetail } from '../lib/types';
+import { CopiesTag } from './CopiesTag';
 import { SimilarityBadge } from './SimilarityBadge';
 import styles from './PairHeader.module.css';
 
@@ -10,7 +11,9 @@ export function PairHeader({ pair }: { pair: PairDetail }) {
     <div className={styles.header}>
       <div className={styles.titleRow}>
         <h1 className={styles.title}>
-          {pair.a.userRef} <span className={styles.vs}>vs</span> {pair.b.userRef}
+          {pair.a.userRef}
+          <CopiesTag copies={pair.a.copies} /> <span className={styles.vs}>vs</span> {pair.b.userRef}
+          <CopiesTag copies={pair.b.copies} />
         </h1>
         {pair.flagged && <span className={styles.flaggedTag}>FLAGGED</span>}
       </div>
